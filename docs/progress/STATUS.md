@@ -16,9 +16,9 @@
 ## Tiếp theo (theo thứ tự ưu tiên)
 
 1. Hoàn tất Giai đoạn 1: kiểm chứng `docker compose up` trên máy có Docker; webhook có chữ ký + retry; pre-commit; (tùy) artifacts, `image_url` — [ROADMAP §3](../ROADMAP.md#giai-đoạn-1--khung-dịch-vụ-tuần-2)
-2. Lưu 8 ảnh kiểm thử đợt đầu + đáp án vào `datasets/` (keno, lol, bảng đỏ, Meters, Bill, slot audit overlay ×2)
-3. **Spike Giai đoạn 2b** (sớm, trước khi dựng vòng học): kiểm tra nhận dạng loại màn hình và định vị ngược từ số đúng — [ROADMAP 2b](../ROADMAP.md)
-4. Giai đoạn 2: thay pipeline giả bằng pipeline thật (cắt/nắn màn hình, OCR toàn màn hình, locator, parser), eval harness
+2. ~~Lưu ảnh kiểm thử~~ — xong: 12 ảnh / 6 loại trong `datasets/` (xem [datasets/README.md](../../datasets/README.md)); xin khách xác nhận đáp án `proposed`/`ambiguous` và file gốc
+3. ~~Spike Giai đoạn 2b~~ — xong: định vị ngược khả thi (trừ keno: OCR không đọc được font điểm ảnh); nhận dạng loại bằng chữ+cấu trúc chưa đủ. Làm **Giai đoạn 2** (cắt/nắn màn hình, OCR, locator) trước, rồi spike lại nhận dạng loại — [ROADMAP 2b](../ROADMAP.md), [nhật ký](log/2026-12-03-claude-screen-type-learning-design.md)
+4. Giai đoạn 2 (đang làm, lát cắt đầu xong): pipeline v1 chạy thật cho `lol`. `positional` + profile bảng đỏ/Meters/slot_audit xong. Còn: cắt/nắn màn hình + quality gate, `table_cell` + bộ đọc số keno, nhận dạng loại màn hình
 5. (Song song, phía khách) thu thập ảnh + đáp án cho `keno`, `lol`
 
 ## Bị chặn / chờ
@@ -34,8 +34,7 @@
 
 ## Số liệu eval mới nhất
 
-Chưa có.
-
 | Nhãn | Ngày | accepted_precision | coverage | field_accuracy | Ghi chú |
 |---|---|---|---|---|---|
-| | | | | | |
+| lol | 2026-12-03 | n/a (v1 chưa tự `accepted`) | 0 | 4/4 (2 ảnh) | `eval/run.py`; chưa cắt màn hình, mẫu quá nhỏ |
+| red_table, red_numeric, meters, slot_audit | 2026-12-03 | n/a | 0 | 10/10 giá trị có đáp án (6 ảnh) | profile chọn theo ground truth (oracle); 2 giá trị chờ quy tắc làm tròn; đáp án phần lớn chỉ "đề xuất" |

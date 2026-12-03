@@ -43,8 +43,46 @@
 ## Tài liệu đã cập nhật
 - [x] STATUS.md  - [x] ROADMAP.md  - [x] CHANGELOG.md  - [x] DECISIONS.md  - [x] OPEN_QUESTIONS.md  - [x] ARCHITECTURE/API/PIPELINE/LABELS (+ AGENTS.md)
 
+## Đã làm (đợt 5 — spike Giai đoạn 2b)
+Mã: `eval/spike/{ocr_all,show,analyze,analyze_color,keno_probe}.py` (RapidOCR + OpenCV, chạy trên ảnh gốc, chưa cắt/nắn màn hình; kết quả ở `eval/reports/spike/`, bị gitignore). Mẫu nhỏ (12 ảnh, 6 loại, chỉ 5 ảnh `confirmed`) nên chỉ kết luận định tính.
+
+**(B) Định vị ngược từ số đúng → ô OCR**
+- Khả thi với bảng đỏ (3/3, duy nhất), Meters, Bill, LoL, slot audit: số đáp án tìm thấy trong ô OCR đọc được, có xét cent/truncate/round.
+- Cần xử lý nhiều ô trùng giá trị: LoL OUT (`TOTAL HANDPAYS` vs `CASHOUT HANDPAYS`), slot audit (khối lặp, một bản bị đọc sai `$2.250.00`, `S824.31`). → vòng học không được tự chọn khi có >1 ô: phải ra `conflict`/hỏi lại, hoặc ưu tiên ô khớp ngữ cảnh (anchor/vị trí).
+- **Keno: 0/6 — RapidOCR không đọc được số font điểm ảnh** (6980, 4684 không xuất hiện ở bất kỳ biến thể nào). Phóng to 2–4x, CLAHE, nhị phân Otsu (thường/đảo) đều không giúp, thường còn làm xấu (đọc sai thành `83:0500:0000`, ...). Đây là rủi ro lớn nhất của 2b.
+
+**(A) Nhận dạng loại màn hình**
+- Dấu vân tay chữ (trigram) + chuỗi kiểu ô cho leave-one-out 9/10, nhưng **không có một ngưỡng nào tách cùng/khác loại**: cùng loại thấp nhất 0.00 (bảng đỏ có nhãn vs không nhãn), khác loại cao nhất 0.40 (bill vs lol); `red_numeric_001` bị nhận nhầm thành `bill`.
+- Thêm màu nền (hue) và số dòng không cứu được (cùng loại min 0.18 vs khác loại max 0.51): ảnh chụp cho màu lệch nhiều giữa các ảnh cùng loại (hue keno 108–155, red 140–177), chưa cắt/nắn màn hình nên nhiễu.
+- Kết luận: chữ OCR + cấu trúc đơn giản **không đủ** làm dấu vân tay. Cần tín hiệu hình học (bố cục lưới ô sau khi cắt/nắn màn hình), đặc trưng ảnh (embedding/ORB) và coi "bảng đỏ không nhãn" là mẫu riêng cho tới khi khách xác nhận cùng loại (đúng với ADR-010: loại lạ không bao giờ tự `accepted`).
+
+**Đề xuất (chưa thành ADR, cần chủ dự án duyệt)**
+1. Làm Giai đoạn 2 (cắt/nắn màn hình) trước khi tinh chỉnh dấu vân tay; sau đó thử lại spike A với ảnh đã chuẩn hóa + embedding ảnh.
+2. Keno cần bộ nhận dạng chữ số riêng (khớp mẫu glyph font điểm ảnh hoặc CNN nhỏ huấn luyện từ ảnh có đáp án) — hoặc Vision LLM chỉ làm ứng viên (không được là nguồn duy nhất cho `accepted`, ADR-005/010).
+3. Chưa quyết định giữ RapidOCR hay PaddleOCR (ADR nói PaddleOCR); RapidOCR chạy nhanh và dễ cài trên Windows, nên giữ cho spike.
+4. Thu thêm ảnh: mỗi loại ≥3 ảnh `confirmed`, đặc biệt keno rõ nét/độ phân giải cao.
+
+## Đã làm (đợt 6 — Giai đoạn 2, lát cắt đầu)
+- Mã mới `src/specsnap/pipeline/`: `textlines.py` (TextLine, gom hàng theo y), `normalize.py` (Bước 7, Decimal), `locators.py` (registry + `row_anchor`), `ocr.py` (RapidOCR nạp lười, khóa RLock), `run.py` (pipeline v1: OCR → locator → chuẩn hóa; chỉ chạy khi client gửi `label` có profile + locator đã cài + có extra `[ocr]`, còn lại rơi về stub). Worker dùng `pipeline.run.run_pipeline`. `eval/run.py` (harness v0). pyproject: extra `ocr`, mypy override, ruff ignore cho `eval/spike`.
+- **Chưa làm**: cắt/nắn màn hình, quality gate, `table_cell`/`positional`, keno (OCR không đọc được số), nhận dạng loại màn hình, chấm tin cậy. Vì chưa chấm tin cậy nên v1 **luôn `needs_review`** (`confirmation_reason: unscored`), không bao giờ `accepted`.
+- Kiểm chứng: pytest 39 passed (gồm test ảnh LoL thật); ruff + mypy --strict sạch. Eval: LoL 4/4 giá trị đúng (2 ảnh `confirmed`, 2 `derived`; IN 2917/3157, OUT 2001/2106 — OUT đọc `200179` cent, truncate). 10 dòng ground truth bị bỏ qua (nhãn chưa có locator). Mẫu quá nhỏ để kết luận precision.
+- Lỗi đã sửa: deadlock do `Lock` không tái nhập trong `ocr.py` (test treo) → `RLock`.
+
+## Đã làm (đợt 7 — locator `positional`)
+- `locators.py`: thêm `positional` (kiểu ô P/Z/M/N, `after`/`skip`/`index`, `structure_signature`), và `row_anchor` nay nhận dòng "Nhãn:giá trị" nằm trong cùng một ô OCR (bảng đỏ). `normalize.clean_numeric`: xử lý `S824.31`→`824.31` và dấu nghìn bị đọc thành `.` (`$2.250.00`, `16.960.99`).
+- Profile seed mới (draft): `red_table`, `red_numeric`, `meters`, `slot_audit` ở `src/specsnap/labels/`. Chúng cũng hiện trong `GET /v1/labels` cho key test (đã sửa test); IN/OUT của bảng đỏ/Meters vẫn là **đề xuất chưa khách xác nhận**.
+- Eval (`eval/run.py`, **chọn profile theo ground truth — "oracle"**, chưa có nhận dạng loại): 14 giá trị có đáp án đều đúng, trong đó 2 giá trị slot_audit OUT đúng sau làm tròn (`824.31`→824, `7323.44`→7323) nhưng quy tắc làm tròn chưa chốt (Q-001) nên giữ `rounding_unknown`; Meters OUT `16960.99` chưa có đáp án. Bỏ qua: keno, bill. Mẫu rất nhỏ, profile được viết sau khi đã xem chính các ảnh này → số liệu lạc quan, chưa phải độ chính xác thật.
+- pytest 43 passed, ruff + mypy sạch.
+
 ## Việc tiếp theo / bàn giao
-- Lưu 8 ảnh kiểm thử đợt đầu + đáp án vào `datasets/` (không commit ảnh khách hàng).
+- Giai đoạn 2 tiếp: `table_cell` (keno cần bộ đọc số riêng trước), cắt/nắn màn hình, quality gate, nhận dạng loại màn hình để bỏ "oracle" khỏi eval.
+- ~~Lưu ảnh kiểm thử~~ — xong ở đợt 4 bên dưới. (Ghi chú: trước đó tôi nói "8 ảnh", thực tế chỉ có 7 ảnh mới trong phiên; cộng 5 ảnh có sẵn từ 2026-12-02 thành 12.)
+
+## Đã làm (đợt 4 — dữ liệu kiểm thử)
+- Chép 7 ảnh mới vào `datasets/<loại>/images/` và ghi `ground_truth.jsonl` cho 6 loại màn hình: `keno` (3), `lol` (2), `red_table` (3), `meters` (1), `bill` (1), `slot_audit` (2) = 12 ảnh. Thư mục `_unassigned/` cũ đã được dọn (2 ảnh bảng đỏ chuyển sang `red_table/`; trùng ảnh mới thì đặt tên `_002`).
+- Thêm trường `status` (`confirmed`/`derived`/`proposed`/`ambiguous`) và `labels_visible` vào định dạng ground truth, cập nhật [datasets/README.md](../../../datasets/README.md). Chỉ 5/12 ảnh là `confirmed`; còn `derived` 2, `proposed` 4, `ambiguous` 1.
+- Ảnh và `ground_truth.jsonl` bị `.gitignore` chặn nên không có gì để commit ngoài README và tài liệu; đã kiểm tra 12 dòng đều parse được và trỏ đúng file ảnh.
+- Phát hiện: `keno_m08_002` và `lol_m11_002` cùng máy với ảnh cũ nhưng khác ảnh (cận cảnh mất cột nhãn / giá trị thời điểm khác) nên giữ làm mẫu mới; `red_numeric_001` là biến thể bảng đỏ **không chữ nhãn** (thứ tự dòng khớp bảng có nhãn, IN = dòng 5, OUT = dòng 4 — đề xuất).
 - Giai đoạn 1: khung dịch vụ (`pyproject.toml`, tooling, docker-compose, Alembic), thêm bảng template/mẫu vào migration đầu tiên.
 - Spike Giai đoạn 2b trước khi dựng vòng học.
 - Hỏi khách các câu Q-005, Q-008, Q-009, Q-010 và Q-001 (làm tròn).

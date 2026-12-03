@@ -1,0 +1,35 @@
+# Bảng xanh "Meters" (kèm "Events / History") — xem docs/LABELS.md
+# IN/OUT là ĐỀ XUẤT (Q-010). Làm tròn chưa rõ (Q-001) nên để unknown.
+label: meters
+version: 1
+status: draft
+display_name: "Meters"
+description: "IN = Total In, OUT = Total Out (đơn vị dollar, có phần lẻ)."
+
+screen:
+  title_anchor: ["Meters"]
+  dominant_color: blue
+  aspect_ratio: null
+
+fields:
+  in:
+    locator: row_anchor
+    row_anchor: ["Total In"]
+    exclude_rows: ["Total Out", "Total Money Wagered", "Total Games"]
+    parser: decimal
+    raw_format: '^\d{1,9}(\.\d{2})?$'
+    unit: dollar
+    rounding: unknown
+    min: 0
+  out:
+    locator: row_anchor
+    row_anchor: ["Total Out"]
+    exclude_rows: ["Total In", "Total Money Wagered", "Total Games"]
+    parser: decimal
+    raw_format: '^\d{1,9}(\.\d{2})?$'
+    unit: dollar
+    rounding: unknown
+    min: 0
+
+thresholds:
+  field_accept: 0.92

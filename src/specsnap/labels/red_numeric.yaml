@@ -1,0 +1,37 @@
+# Bảng đỏ biến thể KHÔNG chữ nhãn (chỉ cột số) — locator positional, xem docs/LABELS.md
+# Thứ tự dòng như bảng có nhãn: Total Profit, Actual Profit, Add Credits, Refund Credits,
+# Insert Coin, Refund Coin, Ticket, Remaining Time. IN = dòng 5, OUT = dòng 4 (ĐỀ XUẤT).
+label: red_numeric
+version: 1
+status: draft
+display_name: "Bảng đỏ (chỉ số, không nhãn)"
+description: >
+  8 ô số xếp dọc. Chữ ký cấu trúc bắt buộc đúng 8 ô số, nếu không → needs_review.
+
+screen:
+  title_anchor: []
+  dominant_color: red
+  aspect_ratio: null
+
+fields:
+  in:
+    locator: positional
+    position: {index: 4}
+    structure_signature: "NNNNNNNN"
+    parser: integer
+    raw_format: '^\d{1,9}$'
+    unit: token
+    rounding: none
+    min: 0
+  out:
+    locator: positional
+    position: {index: 3}
+    structure_signature: "NNNNNNNN"
+    parser: integer
+    raw_format: '^\d{1,9}$'
+    unit: token
+    rounding: none
+    min: 0
+
+thresholds:
+  field_accept: 0.92

@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from specsnap.core.config import Settings
 from specsnap.db.base import utcnow
 from specsnap.db.models import ExtractionJob, ExtractionResult, UsageEvent
-from specsnap.pipeline.stub import PipelineOutput, run_pipeline
+from specsnap.pipeline.run import run_pipeline
+from specsnap.pipeline.stub import PipelineOutput
 from specsnap.queue.base import JobQueue
 from specsnap.storage.base import ObjectStore
 

@@ -1,0 +1,163 @@
+"""Bước 5 — locator tìm ô IN/OUT trên `text_lines`.
+
+Registry: thêm chiến lược mới bằng `@register("tên")`, KHÔNG viết `if label == ...` trong pipeline.
+"""
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from typing import Any
+
+from specsnap.pipeline.textlines import TextLine, compact, group_rows
+
+NUMERIC = re.compile(r"[\d$.,OIlSB]*\d[\d.,]*|N/A")
+ANCHOR_MIN = 0.85
+AMBIGUOUS_GAP = 0.05
+
+
+@dataclass
+class Located:
+    line: TextLine | None
+    score: float
+    row_text: str = ""
+    reasons: list[str] = field(default_factory=list)
+
+
+Locator = Callable[[list[TextLine], dict[str, Any]], Located]
+REGISTRY: dict[str, Locator] = {}
+
+
+def register(name: str) -> Callable[[Locator], Locator]:
+    def deco(fn: Locator) -> Locator:
+        REGISTRY[name] = fn
+        return fn
+
+    return deco
+
+
+def partial_ratio(needle: str, hay: str) -> float:
+    """Điểm khớp mờ tốt nhất của `needle` trên mọi đoạn con của `hay` (đã compact)."""
+    if not needle or not hay:
+        return 0.0
+    if needle in hay:
+        return 1.0
+    n = len(needle)
+    best = 0.0
+    for size in {max(n - 1, 1), n, n + 1}:
+        for i in range(max(len(hay) - size, 0) + 1):
+            best = max(best, SequenceMatcher(None, needle, hay[i : i + size]).ratio())
+    return best
+
+
+def _label_part(row: list[TextLine]) -> str:
+    return compact(" ".join(t.text for t in row if not NUMERIC.fullmatch(t.text.strip())))
+
+
+def _row_score(row: list[TextLine], anchors: list[str]) -> float:
+    label = _label_part(row)
+    return max((partial_ratio(compact(a), label) for a in anchors), default=0.0)
+
+
+EMBEDDED = re.compile(r"[:：]\s*([0-9Oo][\d.,]*)")
+
+
+def _value_cells(row: list[TextLine]) -> list[TextLine]:
+    """Ô giá trị của hàng: ô chỉ có số; nếu không có thì số nằm sau dấu ':' trong cùng dòng
+    ("Insert Coin:6777 token(s)") — tách thành TextLine mới, giữ nguyên khung của dòng gốc."""
+    cells = [t for t in row if NUMERIC.fullmatch(t.text.strip())]
+    if cells:
+        return cells
+    out: list[TextLine] = []
+    for t in row:
+        m = EMBEDDED.search(t.text)
+        if m:
+            out.append(TextLine(m.group(1), t.conf, t.box))
+    return out
+
+
+@register("row_anchor")
+def row_anchor(lines: list[TextLine], spec: dict[str, Any]) -> Located:
+    anchors: list[str] = spec["row_anchor"]
+    excludes: list[str] = spec.get("exclude_rows", [])
+    scored: list[tuple[float, list[TextLine]]] = []
+    for row in group_rows(lines):
+        score = _row_score(row, anchors)
+        if score < ANCHOR_MIN:
+            continue
+        if excludes and _row_score(row, excludes) > score:
+            continue
+        if _value_cells(row):
+            scored.append((score, row))
+    if not scored:
+        return Located(None, 0.0, reasons=["field_not_found"])
+    scored.sort(key=lambda s: -s[0])
+    reasons: list[str] = []
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < AMBIGUOUS_GAP:
+        # Hai hàng khớp ngang nhau: chỉ chấp nhận nếu cùng giá trị, còn lại cần duyệt.
+        a = _value_cells(scored[0][1])[-1].text
+        b = _value_cells(scored[1][1])[-1].text
+        if a != b:
+            reasons.append("ambiguous_row")
+    score, row = scored[0]
+    cell = _value_cells(row)[-1]  # ô số ngoài cùng bên phải
+    return Located(cell, score, " ".join(t.text for t in row), reasons)
+
+
+# ---------- positional ----------
+def kind_of(text: str) -> str:
+    """Kiểu ô: P phần trăm, Z tiền bằng 0, M tiền, N số/N/A, X chữ lẫn số, T chữ."""
+    t = text.strip()
+    if re.search(r"\d+(\.\d+)?%", t):
+        return "P"
+    if re.fullmatch(r"[$S]?\s?0[.,]00", t):
+        return "Z"
+    if re.match(r"[$S]\s?\d", t):
+        return "M"
+    if re.fullmatch(r"[\d.,\- ]+|N/A", t):
+        return "N"
+    if re.search(r"\d", t) and re.search(r"[A-Za-z]", t):
+        return "X"
+    return "T"
+
+
+_CELL_KINDS = set("PZMN")
+
+
+def _find_run(kinds: list[str], pattern: list[str]) -> int | None:
+    """Chỉ số ngay sau lần xuất hiện đầu tiên của dãy kiểu `pattern`, hoặc None."""
+    n = len(pattern)
+    for i in range(len(kinds) - n + 1):
+        if kinds[i : i + n] == pattern:
+            return i + n
+    return None
+
+
+@register("positional")
+def positional(lines: list[TextLine], spec: dict[str, Any]) -> Located:
+    """Ô theo vị trí/cấu trúc khi không thấy chữ nhãn (docs/LABELS.md).
+
+    spec.position = {after: [kind...], skip: [kind...], index: n}; spec.structure_signature
+    (tùy chọn) = chuỗi kiểu của MỌI ô số trên màn hình, sai → `structure_mismatch`.
+    """
+    pos = spec["position"]
+    cells = [t for t in sorted(lines, key=lambda t: (t.cy, t.x0)) if kind_of(t.text) in _CELL_KINDS]
+    kinds = [kind_of(t.text) for t in cells]
+    start = 0
+    if pos.get("after"):
+        found = _find_run(kinds, list(pos["after"]))
+        if found is None:
+            return Located(None, 0.0, reasons=["field_not_found", "structure_mismatch"])
+        start = found
+    skip = set(pos.get("skip", []))
+    while start < len(cells) and kinds[start] in skip:
+        start += 1
+    idx = start + int(pos.get("index", 0))
+    if idx >= len(cells):
+        return Located(None, 0.0, reasons=["field_not_found"])
+    reasons: list[str] = []
+    sig = spec.get("structure_signature")
+    if sig is not None and "".join(kinds) != sig:
+        reasons.append("structure_mismatch")
+    # Điểm thấp hơn row_anchor vì không có chữ nhãn xác nhận hàng.
+    return Located(cells[idx], 0.8 if not reasons else 0.5, "", reasons)

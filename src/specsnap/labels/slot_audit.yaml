@@ -1,0 +1,35 @@
+# Menu kiểm toán phủ lên màn hình slot, KHÔNG thấy chữ nhãn — locator positional
+# 2 mẫu do người dùng xác nhận: (2250, 824) và (13160, 7323). Làm tròn chưa rõ (Q-001).
+label: slot_audit
+version: 1
+status: draft
+display_name: "Slot audit overlay (không nhãn)"
+description: >
+  IN = ô tiền đầu tiên sau 3 dòng phần trăm liên tiếp. OUT = ô khác 0 đầu tiên sau chuỗi
+  ≥4 ô $0.00 liên tiếp.
+
+screen:
+  title_anchor: []
+  dominant_color: null
+  aspect_ratio: null
+
+fields:
+  in:
+    locator: positional
+    position: {after: ["P", "P", "P"], index: 0}
+    parser: decimal
+    raw_format: '^\d{1,9}(\.\d{2})?$'
+    unit: dollar
+    rounding: unknown
+    min: 0
+  out:
+    locator: positional
+    position: {after: ["Z", "Z", "Z", "Z"], skip: ["Z"], index: 0}
+    parser: decimal
+    raw_format: '^\d{1,9}(\.\d{2})?$'
+    unit: dollar
+    rounding: unknown
+    min: 0
+
+thresholds:
+  field_accept: 0.92

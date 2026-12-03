@@ -57,7 +57,7 @@ thresholds:
 | Khóa | Bắt buộc | Mô tả |
 |---|---|---|
 | `locator` | ✔ | `row_anchor` \| `table_cell` \| `line_order` \| `region` \| `positional` (xem mục 3) |
-| `position` | với `positional` | Chỉ số ô trong cột/dòng sau khi lọc theo chữ ký cấu trúc, VD `{after: ["%","%","%"], index: 1}`; kèm `structure_signature` để xác minh |
+| `position` | với `positional` | `{after: [kind...], skip: [kind...], index: n}` trên danh sách ô số theo thứ tự đọc; `kind` ∈ `P` (%), `Z` (tiền = 0), `M` (tiền), `N` (số/`N/A`). `after` = dãy kiểu liên tiếp làm mốc; `skip` = kiểu bị bỏ qua sau mốc; `index` tính từ 0. `structure_signature` (tùy chọn) = chuỗi kiểu của mọi ô số, VD `"NNNNNNNN"`; sai → `structure_mismatch` (cần duyệt) |
 | `rounding` | ✔ | Thêm giá trị `unknown` cho template tự học (xem dưới) |
 | `row_anchor` | với `row_anchor`, `table_cell` | Danh sách chữ nhãn dòng chấp nhận (biến thể chính tả) |
 | `exclude_rows` | | Nhãn dòng dễ nhầm, phải loại trừ |

@@ -27,7 +27,7 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [ ] Thu thập ≥ 30–50 ảnh + đáp án cho `keno`, `lol` (mục tiêu dài hạn 100–300/nhãn)
 - [ ] Nhận danh sách các nhãn tiếp theo để kiểm tra khung tổng quát
 - [x] Đổi hướng thiết kế: đầu vào chỉ ảnh + nhận dạng loại màn hình + học từ xác nhận ([ADR-010](DECISIONS.md)); cập nhật API/PIPELINE/ARCHITECTURE/LABELS
-- [ ] Lưu 8 ảnh kiểm thử đợt đầu (keno, lol, bảng đỏ, Meters, Bill, slot audit overlay ×2) + đáp án vào `datasets/` làm bộ kiểm thử loại màn hình (ghi rõ ảnh nào có/không có chữ nhãn)
+- [x] Lưu 12 ảnh kiểm thử (6 loại màn hình: keno ×3, lol ×2, bảng đỏ ×3, Meters, Bill, slot audit ×2) + đáp án vào `datasets/<loại>/` (ghi `status` và `labels_visible` từng ảnh). Mới 5/12 ảnh có đáp án khách đã xác nhận; còn lại `derived`/`proposed`/`ambiguous` (chờ [Q-010](OPEN_QUESTIONS.md)). Cần xin file gốc độ phân giải đầy đủ từ khách
 
 ### Giai đoạn 1 — Khung dịch vụ (tuần 2)
 - [x] `pyproject.toml`, ruff, mypy (strict), pytest; `env.example` (đặt tên không dấu chấm đầu vì công cụ agent chặn ghi `.env*`; đổi thành `.env.example` khi tiện)
@@ -49,15 +49,17 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 
 ### Giai đoạn 2 — Pipeline chung v1 (tuần 3–4)
 - [ ] Loader + JSON Schema cho profile nhãn; đồng bộ YAML → DB
-- [ ] Eval harness (`python -m eval.run`) + báo cáo
+- [ ] Eval harness (`python eval/run.py`) + báo cáo — v0 xong (chấm in/out theo ground truth, chỉ nhãn có locator); chưa có báo cáo precision–coverage
 - [ ] Bước 1–4: đầu vào, quality gate, cắt & nắn màn hình, xác minh tiêu đề
-- [ ] Locator `row_anchor`, `table_cell`, `positional` + registry
-- [ ] OCR nguồn A (PaddleOCR, 3 biến thể); parser; normalizer (unit, rounding gồm `unknown`)
-- [ ] OCR toàn màn hình → `text_lines` (dùng chung cho nhận dạng loại màn hình, locator, định vị ngược)
+- [ ] Locator `row_anchor` ✅ (hàng theo y, khớp mờ ≥0.85, `exclude_rows`, `ambiguous_row`) + registry ✅; `positional` ✅ (`after`/`skip`/`index` theo kiểu ô P/Z/M/N + `structure_signature`; dòng "Nhãn:giá trị" cùng một ô OCR cũng được); còn `table_cell` (keno)
+- [ ] OCR nguồn A (PaddleOCR, 3 biến thể); parser; normalizer — normalizer ✅ (unit cent, rounding `truncate`/`round_half_up`/`unknown`, regex `raw_format`, Decimal); OCR tạm dùng RapidOCR 1 biến thể (extra `[ocr]`)
+- [x] OCR toàn ảnh → `text_lines` (`pipeline/ocr.py`; chưa cắt/nắn màn hình nên chưa phải "toàn màn hình")
 - [ ] Baseline eval cho `keno`, `lol`
 
 ### Giai đoạn 2b — Nhận dạng loại màn hình & vòng học ([ADR-010](DECISIONS.md))
-- [ ] **Spike trước** (1–2 ngày): trên bộ ảnh đợt đầu, kiểm tra (a) dấu vân tay + `match_score` có phân biệt được các loại màn hình, (b) định vị ngược từ số đúng có ổn định; kết quả quyết định có dựng toàn bộ vòng học hay điều chỉnh thiết kế
+- [x] **Spike trước** (xong 2026-12-03, mã ở `eval/spike/`, chi tiết ở [nhật ký phiên](progress/log/2026-12-03-claude-screen-type-learning-design.md)): (b) định vị ngược ổn định trên 5/6 loại, cần xử lý ô trùng giá trị; **keno (font điểm ảnh) OCR không đọc được số** → cần bộ nhận dạng chữ số riêng; (a) dấu vân tay chữ+cấu trúc **chưa tách được** cùng/khác loại → cần cắt/nắn màn hình + đặc trưng hình học/ảnh rồi spike lại. Thiết kế vòng học giữ nguyên, nhưng làm Giai đoạn 2 trước
+- [ ] Bộ nhận dạng chữ số cho keno (khớp glyph hoặc CNN nhỏ) — phát sinh từ spike
+- [ ] Spike lặp lại nhận dạng loại màn hình trên ảnh đã cắt/nắn, với ≥3 ảnh `confirmed` mỗi loại
 - [ ] Bảng `screen_templates`, `template_versions`, `template_samples`; nạp `keno`, `lol` thành template seed
 - [ ] Nhận dạng loại màn hình (Bước 4) + `match_score`; ngưỡng `match_accept`
 - [ ] Màn hình lạ (Bước 4c): heuristic từ khóa; Vision LLM đề xuất khi `allow_external_llm`

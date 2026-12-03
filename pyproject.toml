@@ -30,6 +30,12 @@ dev = [
     "mypy>=1.10",
     "types-PyYAML",
 ]
+# OCR cho pipeline v1 và eval/spike; thiếu thì pipeline rơi về bản giả.
+ocr = [
+    "rapidocr-onnxruntime",
+    "opencv-python-headless",
+    "numpy",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -47,11 +53,18 @@ extend-exclude = ["migrations/versions", "*.md"]  # file sinh tự động; khô
 select = ["E", "F", "I", "UP", "B", "ASYNC", "SIM"]
 ignore = ["B008"]  # FastAPI Depends/Form/File trong default argument
 
+[tool.ruff.lint.per-file-ignores]
+"eval/spike/*" = ["E501", "SIM105"]  # script thăm dò dùng một lần, không cần gọn
+
 [tool.mypy]
 python_version = "3.12"
 strict = true
 files = ["src"]
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["rapidocr_onnxruntime", "cv2"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

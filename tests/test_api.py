@@ -218,7 +218,7 @@ async def test_labels_visibility(env: Env) -> None:
         x["label"]
         for x in (await env.client.get("/v1/labels", headers=env.auth(test))).json()["data"]
     }
-    assert names == {"keno", "lol"}
+    assert names == {"keno", "lol", "meters", "red_table", "red_numeric", "slot_audit"}
     assert (await env.client.get("/v1/labels/keno", headers=env.auth(live))).status_code == 404
     assert (await env.client.get("/v1/labels/lol", headers=env.auth(test))).json()["fields"] == [
         "in",
