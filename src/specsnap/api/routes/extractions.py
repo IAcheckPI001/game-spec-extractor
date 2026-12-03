@@ -18,7 +18,8 @@ from specsnap.api.serialize import serialize_job
 from specsnap.core.ids import new_id
 from specsnap.core.images import detect_image
 from specsnap.db.base import utcnow
-from specsnap.db.models import ExtractionJob, ExtractionResult, Review
+from specsnap.db.models import ExtractionJob, ExtractionResult, Review, ScreenTemplate
+from specsnap.learning.service import learn_from_review
 
 router = APIRouter(prefix="/v1/extractions", tags=["extractions"])
 
@@ -36,7 +37,8 @@ async def _load(session: AsyncSession, job: ExtractionJob) -> dict[str, Any]:
             .limit(1)
         )
     ).scalar_one_or_none()
-    return serialize_job(job, result, review)
+    tpl = await session.get(ScreenTemplate, job.template_id) if job.template_id else None
+    return serialize_job(job, result, review, tpl.status if tpl else None)
 
 
 async def _get_owned(session: AsyncSession, auth: Auth, job_id: str) -> ExtractionJob:
@@ -309,22 +311,23 @@ async def review_extraction(
             raise invalid_param("Không có kết quả để xác nhận; hãy gửi 'values'", "confirmed")
         values, kind = current, "confirm"
 
-    session.add(
-        Review(
-            id=new_id("rev"),
-            job_id=job.id,
-            kind=kind,
-            values=values,
-            learning_outcome=None,
-            reviewer=body.reviewer,
-            note=body.note,
-        )
+    review = Review(
+        id=new_id("rev"),
+        job_id=job.id,
+        kind=kind,
+        values=values,
+        learning_outcome=None,
+        reviewer=body.reviewer,
+        note=body.note,
     )
+    session.add(review)
     result.final = {"in": values["in"], "out": values["out"], "source": "human"}
     job.confirmation_required = False
+    learning = await learn_from_review(session, job, result, values, kind)
+    review.learning_outcome = learning["outcome"]
     await session.commit()
     data = await _load(session, job)
-    data["learning"] = {"outcome": None}  # vòng học: Giai đoạn 2b
+    data["learning"] = learning
     return data
 
 

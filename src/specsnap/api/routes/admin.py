@@ -14,7 +14,7 @@ from specsnap.core.config import Settings
 from specsnap.core.ids import new_id
 from specsnap.core.security import SCOPES, generate_api_key, hash_api_key
 from specsnap.db.base import utcnow
-from specsnap.db.models import ApiKey
+from specsnap.db.models import ApiKey, ScreenTemplate
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
 
@@ -93,6 +93,38 @@ async def list_api_keys(
         .all()
     )
     return {"object": "list", "data": [_public(k) for k in rows], "has_more": False}
+
+
+@router.get("/templates")
+async def list_templates(
+    auth: Auth = Depends(require_scope("admin")),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Template màn hình (seed đã có xác nhận + tự học) và tiến độ lên `auto` (ADR-010)."""
+    rows = (
+        (await session.execute(select(ScreenTemplate).order_by(ScreenTemplate.created_at)))
+        .scalars()
+        .all()
+    )
+    data = []
+    for t in rows:
+        n = int(t.settings.get("n", 5))
+        recent = t.recent_outcomes[-n:]
+        data.append(
+            {
+                "id": t.id,
+                "object": "screen_template",
+                "name": t.name,
+                "origin": t.origin,
+                "status": t.status,
+                "window": len(recent),
+                "confirmed_correct": recent.count("confirm"),
+                "corrected": recent.count("correct"),
+                "settings": t.settings,
+                "created_at": iso(t.created_at),
+            }
+        )
+    return {"object": "list", "data": data, "has_more": False}
 
 
 @router.delete("/api-keys/{key_id}")

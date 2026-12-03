@@ -11,7 +11,10 @@ def iso(dt: datetime | None) -> str | None:
 
 
 def serialize_job(
-    job: ExtractionJob, result: ExtractionResult | None, review: Review | None
+    job: ExtractionJob,
+    result: ExtractionResult | None,
+    review: Review | None,
+    template_status: str | None = None,
 ) -> dict[str, Any]:
     return {
         "id": job.id,
@@ -23,7 +26,7 @@ def serialize_job(
         "screen": {
             "template_id": job.template_id,
             "template_version": job.template_version,
-            "template_status": None,  # Giai đoạn 2b
+            "template_status": template_status,
             "match_score": None,
             "confirmation_required": job.confirmation_required,
             "confirmation_reason": job.confirmation_reason,

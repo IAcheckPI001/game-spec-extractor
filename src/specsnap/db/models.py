@@ -155,6 +155,10 @@ class ExtractionResult(Base):
     artifacts: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     # Giá trị cuối cùng khách nên dùng: {"in": ..., "out": ..., "source": "auto"|"human"}
     final: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    # Dòng chữ OCR (đã lọc cụm chính) để học từ xác nhận; None nếu OCR không chạy (bản giả)
+    text_lines: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    # Profile đã dùng: "seed:<nhãn>" | "learned:<template_id>:<version>" | "generic" | None
+    profile_source: Mapped[str | None] = mapped_column(String(96), nullable=True)
 
 
 class Review(Base):

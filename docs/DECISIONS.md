@@ -18,6 +18,7 @@
 | ADR-011 | Lưu trữ bằng SQLite + thư mục cục bộ; hoãn Redis và PostgreSQL; chính sách dọn dữ liệu | Accepted | 2026-12-03 |
 | ADR-013 | Vision LLM đề xuất IN/OUT cho keno; ảnh được phép gửi ra ngoài; cổng 3 lớp + kiểm chứng cục bộ | Accepted | 2026-12-03 |
 | ADR-012 | v1 chưa cắt/nắn màn hình: bảo đảm ADR-005 ở mức locator và cụm chữ | Accepted (tạm thời) | 2026-12-03 |
+| ADR-016 | Vòng học v1: định vị ngược, suy ra rule, hồi quy, đếm lên `auto` (chưa tự duyệt) | Accepted (phạm vi v1) | 2026-12-03 |
 | ADR-015 | Luồng chỉ-có-ảnh: match chọn profile, màn hình lạ → Vision tổng quát (cờ `SPECSNAP_MATCH_SELECT`) | Proposed (thử nghiệm) | 2026-12-03 |
 | ADR-014 | Tô đen tem QR bằng zxing-cpp, đặt sau cờ kiểm thử `SPECSNAP_STICKER_MASK` (mặc định off) | Proposed (thử nghiệm) | 2026-12-03 |
 
@@ -132,6 +133,18 @@
   - Rate limit trong bộ nhớ không chính xác khi chạy nhiều tiến trình.
   - Kiểu dữ liệu đổi: `jsonb` → JSON (TEXT), `enum` → TEXT + CHECK, `text[]` → JSON, `timestamptz` → TEXT ISO 8601 UTC. Bỏ cột `embedding` kiểu `vector` (không có pgvector); so khớp loại màn hình dùng dấu vân tay, nếu cần embedding thì lưu BLOB và tính độ tương đồng trong ứng dụng.
   - Tài liệu phải sửa: [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md), [AGENTS.md](../AGENTS.md) mục 7.
+
+## ADR-016 — Vòng học v1: định vị ngược, suy ra rule, hồi quy, đếm lên `auto` (chưa tự duyệt)
+- **Trạng thái**: Accepted (phạm vi v1) · 2026-12-03 — chủ dự án chọn làm bước này trước; cụ thể hóa [ADR-010](#adr-010--nhận-dạng-loại-màn-hình-từ-ảnh-không-cần-nhãn--học-mẫu-từ-xác-nhận-của-người-dùng) mục 3–4, 6
+- **Quyết định**:
+  1. Pipeline lưu `text_lines` (cụm chính) và `profile_source` (`seed:<nhãn>` | `learned:<id>:<v>` | `generic`) vào `extraction_results` (migration 0002) để học sau.
+  2. `POST /review` gọi `learning.service.learn_from_review`. Số khách gửi phải khớp **đúng một** (ô, đơn vị dollar/cent) trong `text_lines` (`learning/localize.py`); không khớp → `unlocalized`; nhiều khả năng → `ambiguous`; hai trường cùng một ô → `ambiguous`. Làm tròn chỉ suy ra khi có bằng chứng (phần lẻ ≥ .50), còn lại `unknown`.
+  3. Rule suy ra (`learning/derive.py`): `row_anchor` nếu có chữ nhãn bên trái, không thì `positional` kèm `structure_signature` bắt buộc; chỉ nhận nếu locator thật chạy lại trên chính mẫu trả đúng ô đó.
+  4. Màn hình lạ + review hợp lệ → tạo `ScreenTemplate(origin=learned, status=learning)` + `TemplateVersion` 1. Sửa số trên template đã học → rule mới phải trích đúng **mọi** mẫu confirmed/corrected trước (không LLM), qua → version +1 và về `learning`; trượt → `conflict`, không cập nhật.
+  5. Xác nhận đúng trên template (seed hoặc học) → `reinforced`, đẩy `recent_outcomes`; trong `n` lần gần nhất có ≥ `k` lần `confirm` (mặc định 5/5) → `learning → auto`. Template seed (YAML) không tự sửa: sửa số → `recorded`.
+  6. `match` (khi `SPECSNAP_MATCH_SELECT` bật) dùng cả dấu vân tay template học (`worker` nạp bản mới nhất), nguồn `learned:*`; kết quả vẫn `needs_review`.
+- **Chưa làm / rủi ro**: `auto` chưa làm job `accepted` (chờ chấm tin cậy); chưa lấy mẫu kiểm tra, chưa xử lý lại ảnh; chưa `BEGIN IMMEDIATE` ([ADR-011](#adr-011--lưu-trữ-bằng-sqlite--thư-mục-cục-bộ-hoãn-redis-và-postgresql-chính-sách-dọn-dữ-liệu) mục 6) nên hai review đồng thời có thể làm sai bộ đếm; fingerprint của template học chỉ từ mẫu đầu; không học được khi OCR không đọc số (keno) hoặc số trùng nhiều ô (slot_audit, lol hiện `ambiguous`).
+- **Đo trên ảnh thật** (`eval/spike/learn_probe.py`, 24 ảnh): học được 5/12 ảnh có đủ đáp án (red_table); keno `none` (OCR không đọc digit), lol/slot_audit `ambiguous`; áp rule học từ ảnh này sang ảnh cùng loại: 8 đúng, 12 có cờ/không đọc, **0 sai im lặng**.
 
 ## ADR-015 — Luồng chỉ-có-ảnh: `match` chọn profile, màn hình lạ → Vision tổng quát (cờ kiểm thử)
 - **Trạng thái**: Proposed (thử nghiệm) · 2026-12-03 — chủ dự án: đầu vào chỉ là ảnh; làm 3 phần (match chọn profile, Vision dự phòng, eval bỏ oracle)

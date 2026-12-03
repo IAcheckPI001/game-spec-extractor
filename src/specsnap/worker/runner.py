@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from specsnap.core.config import Settings
 from specsnap.db.base import utcnow
 from specsnap.db.models import ExtractionJob, ExtractionResult, Organization, UsageEvent
+from specsnap.learning.service import load_learned_templates
+from specsnap.pipeline.learned import LearnedTemplate
 from specsnap.pipeline.run import run_pipeline
 from specsnap.pipeline.stub import PipelineOutput
 from specsnap.pipeline.vision import VisionReader
@@ -87,6 +89,10 @@ class Worker:
             org = await session.get(Organization, job.org_id)
             org_settings = org.settings if org is not None else {}
         vision = self._vision_for(org_settings)
+        learned: list[LearnedTemplate] = []
+        if self.settings.match_select:
+            async with self._sf() as session:
+                learned = await load_learned_templates(session)
         try:
             image = await self._store.get(key)
             output = await asyncio.wait_for(
@@ -98,6 +104,7 @@ class Worker:
                         vision=vision,
                         sticker_mask=self.settings.sticker_mask,
                         match_select=self.settings.match_select,
+                        learned=learned,
                     )
                 ),
                 timeout=self.settings.job_timeout_s,
@@ -131,8 +138,13 @@ class Worker:
                     candidates=out.candidates,
                     timings_ms=out.timings_ms,
                     final=out.final,
+                    text_lines=out.text_lines,
+                    profile_source=out.profile_source,
                 )
             )
+            if out.profile_source and out.profile_source.startswith("learned:"):
+                _, tid, ver = out.profile_source.split(":")
+                job.template_id, job.template_version = tid, int(ver)
             session.add(
                 UsageEvent(
                     org_id=job.org_id,

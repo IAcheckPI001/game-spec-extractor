@@ -20,6 +20,8 @@ class PipelineOutput:
     confirmation_required: bool = True
     confirmation_reason: str | None = "unknown_screen"
     final: dict[str, Any] | None = None
+    text_lines: list[dict[str, Any]] | None = None
+    profile_source: str | None = None
 
 
 def _empty_field() -> dict[str, Any]:

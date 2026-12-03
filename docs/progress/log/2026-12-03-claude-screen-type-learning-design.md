@@ -122,6 +122,12 @@ Mã: `eval/spike/{ocr_all,show,analyze,analyze_color,keno_probe}.py` (RapidOCR +
 - **Vision thật lần đầu** (`claude-sonnet-5-5`, 6 ảnh keno + bill, tổng ~28 lần gọi): lỗi đầu tiên `max_tokens=300` → phản hồi rỗng (stop_reason=max_tokens); tăng lên 2000. Keno sau sửa: 12 trường → 8 đúng (5 chính xác + 3 đúng sau cắt phần thập phân, Q-001), 4 có cờ (`vision_null`/`vision_disagree`), **0 sai im lặng**. Một lần đọc sai (4654.10 thay vì 4684.10, ảnh keno_m08_001) bị bắt bởi bất đồng giữa 2 lần đọc. Ảnh `keno_m08_002` null cả 2 lần. `bill` (Vision tổng quát): in=4602, out=0/null (không có đáp án).
 - **Chưa làm**: đo LOO thật của `match` trên ảnh mới; bật `SPECSNAP_MATCH_SELECT` ở API thật; tích hợp `--mask` vào đánh giá keno kèm Vision.
 
+## Đã làm (đợt 16 — vòng học v1, bước 2)
+- [ADR-016](../../DECISIONS.md). Mã: `learning/localize.py` (định vị ngược, dollar/cent, bằng chứng làm tròn), `learning/derive.py` (rule `row_anchor`/`positional` + `spec_reproduces` hồi quy), `learning/service.py` (`learn_from_review`, `load_learned_templates`), `pipeline/learned.py`; migration `0002` (`extraction_results.text_lines`, `profile_source`); `POST /review` trả `learning.outcome` thật (`learned|reinforced|unlocalized|ambiguous|conflict|recorded`); `GET /v1/admin/templates`; `screen.template_status`; `match` dùng template học khi `SPECSNAP_MATCH_SELECT`.
+- Test mới: `test_learning_core.py`, `test_learning_api.py` (học → củng cố 5 lần → `auto`, không khớp ô, không có text_lines, mơ hồ, hồi quy trượt → conflict, seed). pytest 88 passed, ruff + mypy sạch, migration chạy được trên DB trống.
+- Đo ảnh thật (`eval/spike/learn_probe.py`): học được 5/12 ảnh có đáp án (toàn red_table); keno không học được (OCR không đọc digit), lol/slot_audit `ambiguous` (số trùng nhiều ô/đơn vị); áp rule sang ảnh cùng loại 8 đúng / 12 có cờ / 0 sai im lặng. Cỡ mẫu rất nhỏ.
+- **Chưa làm**: `auto` → `accepted` (chấm tin cậy), lấy mẫu kiểm tra, xử lý lại ảnh sau `learned`, `BEGIN IMMEDIATE`, `/admin/templates/{id}/samples|settings`, gộp nhiều mẫu để gỡ `ambiguous`.
+
 ## Việc tiếp theo / bàn giao
 - Thu số liệu `SPECSNAP_STICKER_MASK=shadow/on` trên nhiều ảnh thật; đạt (0 che trúng đáp án, không xấu đi) mới chuyển ADR-014 sang Accepted và đổi mặc định.
 - Cấp `SPECSNAP_ANTHROPIC_API_KEY`, chạy thử keno thật trên 6 ảnh `datasets/keno/`, đo độ chính xác so với đáp án; chốt Q-001 (làm tròn) để keno có đáp án nguyên.

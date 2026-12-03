@@ -61,13 +61,13 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [x] Keno qua Vision LLM (nguồn B, [ADR-013](DECISIONS.md)): `pipeline/vision.py`, cổng 3 lớp, lớp B kiểm chứng cục bộ, test với reader giả. **Chưa chạy thử với API thật** (cần `SPECSNAP_ANTHROPIC_API_KEY`) và chưa đo độ chính xác trên ảnh keno
 - [ ] Bộ nhận dạng chữ số cho keno (khớp glyph hoặc CNN nhỏ) — dài hạn, huấn luyện từ số đã xác nhận để giảm gọi LLM
 - [ ] Spike lặp lại nhận dạng loại màn hình trên ảnh đã cắt/nắn, với ≥3 ảnh `confirmed` mỗi loại
-- [ ] Bảng `screen_templates`, `template_versions`, `template_samples`; nạp `keno`, `lol` thành template seed
+- [x] Bảng `screen_templates`, `template_versions`, `template_samples` (đã có từ migration 0001); template seed tạo lười khi có review đầu tiên ([ADR-016](DECISIONS.md)); `GET /v1/admin/templates`
 - [ ] Nhận dạng loại màn hình (Bước 4) + `match_score`; ngưỡng `match_accept` — v0 xong: `pipeline/fingerprint.py` (trigram chữ, chuỗi kiểu ô, histogram cột x chuẩn hóa theo cụm chữ) + `pipeline/match.py` (4 tín hiệu, bỏ tín hiệu không có thông tin, `ambiguous`/`below_threshold` → lạ). Leave-one-out 12 ảnh ở ngưỡng 0.7: 6 đúng, 0 nhầm, 6 lạ (3 hợp lý). **Chưa nối vào pipeline**, chưa lưu vào DB; keno thấp vì OCR không đọc số
 - [ ] Màn hình lạ (Bước 4c): heuristic từ khóa; Vision LLM đề xuất khi `allow_external_llm`
-- [ ] Endpoint review mở rộng (`confirmed` / `values`) + `learning.outcome`
-- [ ] Định vị ngược từ số khách gửi; suy ra `unit`, bằng chứng `rounding`
-- [ ] Vòng đời `learning` → `auto` → `relearning` (`n`, `k`, `audit_rate` cấu hình được)
-- [ ] Hồi quy không dùng LLM trên mọi mẫu `confirmed`; `conflict` thì không tự cập nhật
+- [x] Endpoint review mở rộng (`confirmed` / `values`) + `learning.outcome` (ADR-016)
+- [x] Định vị ngược từ số khách gửi; suy ra `unit` (dollar/cent), bằng chứng `rounding`
+- [ ] Vòng đời `learning` → `auto` → `relearning` (`n`, `k` đã có, mặc định 5/5; **còn**: `audit_rate` lấy mẫu kiểm tra, `auto` thực sự `accepted` — chờ chấm tin cậy, `/admin/templates/{id}/settings`)
+- [x] Hồi quy không dùng LLM trên mọi mẫu confirmed/corrected; `conflict` thì không tự cập nhật
 - [ ] Phân tích lý do sai bằng Vision LLM + xử lý lại (`revision`, webhook `extraction.reprocessed`)
 - [ ] Metrics `template_correction_rate`, `unknown_screen_total`; cảnh báo drift
 - [ ] Báo cáo lấy mẫu định kỳ cho người nội bộ xem (chốt cuối chống học sai nhất quán)

@@ -1,0 +1,81 @@
+"""Định vị ngược (ADR-010 mục 4): số khách gửi → ô mà OCR thực sự đọc được.
+
+Chỉ chọn giữa các ô có thật trong `text_lines`; không bao giờ tạo ra con số. Số phải khớp
+ĐÚNG MỘT cách hiểu của ĐÚNG MỘT ô (kể cả đơn vị dollar/cent) mới học; không khớp → `none`;
+nhiều khả năng → `ambiguous` (không học).
+"""
+
+import re
+from dataclasses import dataclass
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
+
+from specsnap.pipeline.locators import _value_cells
+from specsnap.pipeline.normalize import clean_numeric
+from specsnap.pipeline.textlines import TextLine
+
+_PLAIN = re.compile(r"\d+(\.\d+)?")
+_UNITS = (("dollar", Decimal(1)), ("cent", Decimal(100)))
+
+
+@dataclass
+class Candidate:
+    cell: TextLine
+    unit: str  # dollar | cent
+    fits: set[str]  # exact | truncate | round_half_up (sau khi quy đổi đơn vị)
+    value: Decimal  # giá trị sau quy đổi đơn vị
+
+
+@dataclass
+class Localized:
+    status: str  # unique | none | ambiguous
+    cell: TextLine | None
+    unit: str  # dollar | cent
+    rounding: str  # none | truncate | round_half_up | unknown (suy ra từ bằng chứng)
+    candidates: list[Candidate]
+
+
+def numeric_cells(lines: list[TextLine]) -> list[tuple[TextLine, Decimal]]:
+    out: list[tuple[TextLine, Decimal]] = []
+    for t in lines:
+        for c in _value_cells([t]):
+            s = clean_numeric(c.text)
+            if _PLAIN.fullmatch(s):
+                out.append((c, Decimal(s)))
+    return out
+
+
+def localize(lines: list[TextLine], truth: int | float | str | Decimal) -> Localized:
+    want = Decimal(str(truth))
+    cands: list[Candidate] = []
+    for cell, raw_value in numeric_cells(lines):
+        for unit, div in _UNITS:
+            value = raw_value / div
+            fits: set[str] = set()
+            if value == want:
+                fits.add("exact")
+            if value != value.to_integral_value():
+                if value.to_integral_value(rounding=ROUND_DOWN) == want:
+                    fits.add("truncate")
+                if value.to_integral_value(rounding=ROUND_HALF_UP) == want:
+                    fits.add("round_half_up")
+            if fits:
+                cands.append(Candidate(cell, unit, fits, value))
+    if not cands:
+        return Localized("none", None, "dollar", "unknown", [])
+    if len(cands) > 1:
+        return Localized("ambiguous", None, "dollar", "unknown", cands)
+    c = cands[0]
+    return Localized("unique", c.cell, c.unit, _rounding_evidence(c), cands)
+
+
+def _rounding_evidence(c: Candidate) -> str:
+    fits = c.fits
+    if fits == {"exact"}:
+        # Bằng chứng "giữ số lẻ" chỉ có khi ô có phần lẻ thật (6980.00 không phân biệt gì)
+        return "none" if c.value != c.value.to_integral_value() else "unknown"
+    partial = fits - {"exact"}
+    if partial == {"truncate"}:
+        return "truncate"
+    if partial == {"round_half_up"}:
+        return "round_half_up"
+    return "unknown"  # cả hai cùng khớp (phần lẻ < .50) → chưa phân biệt được (ADR-010 mục 6)

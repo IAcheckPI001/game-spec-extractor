@@ -146,7 +146,7 @@ async def test_review(env: Env) -> None:
     assert body["result"] == {"in": 2250, "out": 824, "source": "human"}
     assert body["review"]["status"] == "done" and body["review"]["reviewer"] == "nv.an"
     assert body["screen"]["confirmation_required"] is False
-    assert body["learning"] == {"outcome": None}  # vòng học: Giai đoạn 2b
+    assert body["learning"]["outcome"] == "unlocalized"  # bản giả không có text_lines để học
 
     # sau đó xác nhận được giá trị đã có? (job đã có result.final nhưng fields vẫn rỗng → vẫn 400)
     r = await env.client.post(url, json={"confirmed": True}, headers=env.auth(key))

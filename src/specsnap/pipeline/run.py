@@ -8,6 +8,7 @@ Vì vậy kết quả luôn là `needs_review` (không bao giờ tự `accepted`
 import json
 import logging
 import time
+from collections.abc import Sequence
 from functools import cache
 from importlib import resources
 from typing import Any
@@ -17,6 +18,7 @@ import yaml
 from specsnap.pipeline import ocr, screen, stickers, stub
 from specsnap.pipeline.fingerprint import Fingerprint, compute
 from specsnap.pipeline.generic_vision import GENERIC_VISION_PROFILE
+from specsnap.pipeline.learned import LearnedTemplate, lines_to_json
 from specsnap.pipeline.locators import REGISTRY
 from specsnap.pipeline.match import match
 from specsnap.pipeline.normalize import normalize
@@ -185,36 +187,43 @@ def _sticker_step(image: bytes, img: Any, mode: str) -> tuple[bytes, list[dict[s
 
 
 def _select_profile(
-    lines: list[TextLine], vision: VisionReader | None
-) -> tuple[dict[str, Any] | None, list[str], list[dict[str, Any]]]:
+    lines: list[TextLine],
+    vision: VisionReader | None,
+    learned: Sequence[LearnedTemplate] = (),
+) -> tuple[dict[str, Any] | None, list[str], list[dict[str, Any]], str | None]:
     """Luồng chỉ-có-ảnh (ADR-015): chọn profile bằng `match`; lạ → Vision tổng quát.
 
-    Trả (profile | None, lý do gắn vào trường, checks). None = không xử lý được (cổng Vision đóng).
+    Kho so khớp = template seed + template tự học (ADR-010). Trả (profile | None, lý do gắn vào
+    trường, checks, nguồn profile). None = không xử lý được (cổng Vision đóng).
     """
-    res = match(compute(lines), load_fingerprint_store())
+    store = dict(load_fingerprint_store())
+    by_key = {t.key: t for t in learned}
+    for t in learned:
+        store[t.key] = [t.fingerprint]
+    res = match(compute(lines), store)
     detail = (
         f"template={res.template} reason={res.reason} score={res.score:.2f} "
         f"runner_up={res.runner_up}:{res.runner_up_score:.2f}"
     )
     log.info("screen_match %s", detail)
     if res.template is not None:
+        ok = {"check": "screen_match", "passed": True, "detail": detail}
+        lt = by_key.get(res.template)
+        if lt is not None:
+            return lt.profile(), ["screen_auto_matched"], [ok], lt.key
         p = load_profile(res.template)
         if p is not None and (_supported(p) or ("vision" in p and vision is not None)):
-            return (
-                p,
-                ["screen_auto_matched"],
-                [{"check": "screen_match", "passed": True, "detail": detail}],
-            )
+            return p, ["screen_auto_matched"], [ok], f"seed:{res.template}"
         detail += "; template không dùng được (chưa có profile/locator hoặc cổng Vision đóng)"
     check = {"check": "screen_match", "passed": False, "detail": detail}
     if vision is not None:
-        return GENERIC_VISION_PROFILE, ["screen_unknown"], [check]
+        return GENERIC_VISION_PROFILE, ["screen_unknown"], [check], "generic"
     gate = {
         "check": "vision_gate",
         "passed": False,
         "detail": "màn hình lạ cần Vision LLM nhưng cổng allow_external_llm đang tắt",
     }
-    return None, [], [check, gate]
+    return None, [], [check, gate], None
 
 
 def run_pipeline(
@@ -224,6 +233,7 @@ def run_pipeline(
     vision: VisionReader | None = None,
     sticker_mask: str = "off",
     match_select: bool = False,
+    learned: Sequence[LearnedTemplate] = (),
 ) -> PipelineOutput:
     """`vision`: reader đã qua cổng allow_external_llm (do worker quyết định); None = không gọi.
 
@@ -266,13 +276,16 @@ def run_pipeline(
     candidates: dict[str, Any] | None = None
     extra_checks: list[dict[str, Any]] = list(sticker_checks)
     auto_reasons: list[str] = []
+    source: str | None = f"seed:{label_hint}" if profile is not None else None
+    json_lines = lines_to_json(lines)
     if selecting:
-        chosen, auto_reasons, sel_checks = _select_profile(lines, vision)
+        chosen, auto_reasons, sel_checks, source = _select_profile(lines, vision, learned)
         extra_checks += sel_checks
         if chosen is None:
             out = stub.run_pipeline(image, label_hint)
             out.checks += extra_checks
             out.quality = quality.as_dict() if quality else {}
+            out.text_lines = json_lines  # người dùng vẫn sửa được → học template mới
             return out
         profile = chosen
     assert profile is not None
@@ -312,4 +325,6 @@ def run_pipeline(
             "total": round((time.perf_counter() - t0) * 1000),
         },
         confirmation_reason="unscored",
+        text_lines=json_lines,
+        profile_source=source,
     )

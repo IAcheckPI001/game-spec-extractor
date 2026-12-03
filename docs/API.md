@@ -113,6 +113,12 @@ Response: `Extraction` đã cập nhật (`result.source = "human"`, `review.sta
 | `learned` | Số sửa được định vị trên ảnh, hệ thống đã tạo/cập nhật template |
 | `unlocalized` | Số gửi **không khớp ô nào OCR đọc được** (có thể gõ nhầm) → lưu số làm kết quả của job nhưng **không dùng để học** |
 | `conflict` | Quy tắc mới mâu thuẫn với các mẫu đã xác nhận trước đó → không tự cập nhật, cần người nội bộ xem |
+| `ambiguous` | Số gửi khớp **nhiều** ô/cách hiểu (VD cùng số ở hai cột, hoặc vừa dollar vừa cent) → không học, mẫu lưu trạng thái `ambiguous` |
+| `recorded` | Job dùng template seed (YAML): mẫu và bộ đếm được ghi nhưng template seed không tự sửa |
+
+`learning` còn có `template_id`, `template_status`, `reason` (khi không học: `no_text_lines`, `value_not_read_by_ocr`, `value_matches_several_cells`, `cannot_derive_rule`, `regression_failed`, `seed_template_not_auto_edited`) và `template_version` (khi `learned`).
+
+> **Trạng thái cài đặt (v1)**: đã có định vị ngược, suy ra rule (`row_anchor`/`positional`, dollar/cent), kiểm tra hồi quy, đếm `learning → auto`. **Chưa có**: xử lý lại ảnh sau `learned` (`revision + 1`, webhook `extraction.reprocessed`), lấy mẫu kiểm tra 5–10% ở `auto`, và `auto` **chưa** làm job được `accepted` (cần chấm tin cậy). `GET /v1/admin/templates` đã có; `/samples` và `/settings` chưa.
 
 Khi `learned`: hệ thống để AI phân tích lý do sai, sửa template, kiểm tra hồi quy rồi **xử lý lại cùng ảnh** (`revision` + 1). Kết quả mới được gửi qua webhook `extraction.reprocessed` với `confirmation_required: true` để người dùng xác nhận lại.
 
