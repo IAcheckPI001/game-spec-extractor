@@ -91,6 +91,7 @@ Ngưỡng `rejected` toàn ảnh để **rộng** (chỉ loại ảnh hỏng h�
 - **Mọi pixel ngoài màn hình bị bỏ** — QR, nhãn dán số máy, viền LED không bao giờ vào OCR.
 - Lưu `screen.png`.
 - v2: detector học máy (YOLO nhẹ) khi có ≥ 300 ảnh gán khung màn hình.
+- **Hiện trạng (ADR-012)**: chưa có bộ dò tứ giác — các heuristic cổ điển thất bại trên ảnh mẫu. v1 bỏ qua bước này, OCR trên ảnh gốc, loại chữ lẻ ở xa cụm chính và gắn `screen_not_cropped`. `crop_screen` (nắn theo 4 góc cho trước) đã có sẵn cho khi client gửi góc hoặc có detector.
 
 ### Bước 4 — OCR toàn màn hình & nhận dạng loại màn hình
 - Chạy text detection + OCR nhanh trên màn hình → danh sách `text_lines` (box + text + conf), dùng lại cho Bước 5.

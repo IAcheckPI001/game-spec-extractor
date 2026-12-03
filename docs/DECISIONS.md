@@ -16,6 +16,7 @@
 | ADR-009 | Chính sách lưu ảnh mặc định | Proposed | 2026-12-02 |
 | ADR-010 | Nhận dạng loại màn hình từ ảnh (không cần nhãn) + học mẫu từ xác nhận của người dùng | Accepted | 2026-12-03 |
 | ADR-011 | Lưu trữ bằng SQLite + thư mục cục bộ; hoãn Redis và PostgreSQL; chính sách dọn dữ liệu | Accepted | 2026-12-03 |
+| ADR-012 | v1 chưa cắt/nắn màn hình: bảo đảm ADR-005 ở mức locator và cụm chữ | Accepted (tạm thời) | 2026-12-03 |
 
 ---
 
@@ -128,3 +129,14 @@
   - Rate limit trong bộ nhớ không chính xác khi chạy nhiều tiến trình.
   - Kiểu dữ liệu đổi: `jsonb` → JSON (TEXT), `enum` → TEXT + CHECK, `text[]` → JSON, `timestamptz` → TEXT ISO 8601 UTC. Bỏ cột `embedding` kiểu `vector` (không có pgvector); so khớp loại màn hình dùng dấu vân tay, nếu cần embedding thì lưu BLOB và tính độ tương đồng trong ứng dụng.
   - Tài liệu phải sửa: [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md), [AGENTS.md](../AGENTS.md) mục 7.
+
+## ADR-012 — v1 chưa cắt/nắn màn hình: bảo đảm "không đọc ngoài màn hình" ở mức locator và cụm chữ
+- **Trạng thái**: Accepted · 2026-12-03 (theo đề xuất C + A của agent, chủ dự án đồng ý) — tạm thời, hiệu lực đến khi có bộ cắt màn hình
+- **Điều chỉnh**: cách thực thi [ADR-005](#adr-005--không-trích-xuất-dữ-liệu-ngoài-màn-hình) ở v1 (ràng buộc nghiệp vụ không đổi)
+- **Bối cảnh**: Thử dò khung màn hình bằng mặt nạ độ sáng, biên Canny (kèm ràng buộc chứa chữ OCR) và QR detector đều thất bại trên 12 ảnh mẫu (màn hình bị mép ảnh cắt, viền LED sáng, overlay chỉ phủ một phần); khung dò sai có thể cắt mất chính chữ cần đọc.
+- **Quyết định**:
+  1. Pipeline v1 chạy OCR trên ảnh gốc; mọi trường gắn lý do `screen_not_cropped` và v1 không tự `accepted` nên chưa có rủi ro đọc nhầm đi thẳng vào kết quả tự duyệt.
+  2. Chữ lẻ ở xa cụm chính (cụm ≤ 3 dòng và < 25% ký tự cụm lớn nhất) bị loại trước locator (`textlines.main_cluster`). Không chọn "một cụm duy nhất" vì màn hình thật có nhiều khối chữ (đã thấy ở LoL).
+  3. Locator `positional` **bắt buộc** có `structure_signature` (regex trên chuỗi kiểu ô); lệch → `structure_mismatch` → `needs_review`. `row_anchor` chỉ nhận dòng khớp chữ nhãn.
+  4. Cắt/nắn màn hình thật (detector học máy ≥ 300 ảnh gán khung, hoặc client gửi 4 góc) là điều kiện **trước khi cho phép `accepted` tự động** ở nhãn không có chữ nhãn dòng.
+- **Hệ quả / rủi ro**: Vẫn đọc pixel ngoài màn hình; nhận dạng loại màn hình ([ADR-010](#adr-010--nhận-dạng-loại-màn-hình-từ-ảnh-không-cần-nhãn--học-mẫu-từ-xác-nhận-của-người-dùng)) chịu nhiễu cảnh nền/góc chụp; ảnh nghiêng nhiều đọc kém hơn. Mẫu kiểm chứng rất nhỏ.

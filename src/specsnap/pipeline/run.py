@@ -12,11 +12,11 @@ from typing import Any
 
 import yaml
 
-from specsnap.pipeline import ocr, stub
+from specsnap.pipeline import ocr, screen, stub
 from specsnap.pipeline.locators import REGISTRY
 from specsnap.pipeline.normalize import normalize
 from specsnap.pipeline.stub import PipelineOutput
-from specsnap.pipeline.textlines import TextLine
+from specsnap.pipeline.textlines import TextLine, main_cluster
 
 
 @cache
@@ -70,17 +70,39 @@ def run_pipeline(image: bytes, label_hint: str | None) -> PipelineOutput:
     if profile is None or not _supported(profile) or not ocr.available():
         return stub.run_pipeline(image, label_hint)
     t0 = time.perf_counter()
-    lines = ocr.read_text_lines(image)
+    img = screen.decode(image)
+    quality = screen.assess_quality(img) if img is not None else None
+    if img is None or (quality is not None and quality.reject_reasons):
+        reasons = quality.reject_reasons if quality else ["unreadable_image"]
+        out = stub.run_pipeline(image, label_hint)
+        out.decision = "rejected"
+        out.reject_reasons = reasons
+        out.quality = quality.as_dict() if quality else {}
+        out.confirmation_required = False
+        out.confirmation_reason = None
+        return out
+    lines, dropped = main_cluster(ocr.read_text_lines(image))
     t_ocr = time.perf_counter()
     fields = extract_fields(lines, profile)
     for f in fields.values():
         f["status"] = "needs_review" if f["status"] != "unreadable" else "unreadable"
-        f["reasons"].append("pipeline_v1_unscored")
+        f["reasons"] += ["pipeline_v1_unscored", "screen_not_cropped"]
+    # ADR-012: chưa cắt màn hình; chữ lẻ ở xa cụm chính đã bị loại trước locator.
     return PipelineOutput(
         decision="needs_review",
         fields=fields,
+        quality=quality.as_dict() if quality else {},
         checks=[
-            {"check": "pipeline_v1", "passed": True, "detail": "chưa chấm tin cậy/cắt màn hình"}
+            {
+                "check": "pipeline_v1",
+                "passed": True,
+                "detail": "chưa chấm tin cậy; OCR trên ảnh gốc (chưa cắt màn hình)",
+            },
+            {
+                "check": "stray_text_filter",
+                "passed": True,
+                "detail": f"loại {len(dropped)} dòng chữ lẻ ngoài cụm chính",
+            },
         ],
         timings_ms={
             "ocr": round((t_ocr - t0) * 1000),

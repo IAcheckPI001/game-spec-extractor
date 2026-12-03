@@ -55,3 +55,45 @@ def group_rows(lines: list[TextLine]) -> list[list[TextLine]]:
                 continue
         rows.append([ln])
     return [sorted(r, key=lambda t: t.x0) for r in rows]
+
+
+def main_cluster(lines: list[TextLine]) -> tuple[list[TextLine], list[TextLine]]:
+    """Tách cụm chữ chính của màn hình khỏi chữ lẻ ở xa (nhãn số máy, biển hiệu, QR...).
+
+    Hai dòng thuộc cùng cụm nếu khoảng cách dọc ≤ 3 chiều cao dòng trung vị và khoảng cách
+    ngang ≤ 20 chiều cao (đủ rộng cho cặp "nhãn ... giá trị" cách xa nhau). Chọn cụm có nhiều
+    ký tự nhất. Trả (giữ, bỏ). Đây là biện pháp giảm nhiễu, KHÔNG thay cho việc cắt màn hình.
+    """
+    if len(lines) < 2:
+        return list(lines), []
+    heights = sorted(t.height for t in lines)
+    med = heights[len(heights) // 2]
+    parent = list(range(len(lines)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, a in enumerate(lines):
+        for j in range(i + 1, len(lines)):
+            b = lines[j]
+            dx = max(a.x0 - b.x1, b.x0 - a.x1, 0.0)
+            dy = max(a.y0 - b.y1, b.y0 - a.y1, 0.0)
+            if dy <= 3 * med and dx <= 20 * med:
+                parent[find(i)] = find(j)
+    weight: dict[int, int] = {}
+    for i, t in enumerate(lines):
+        weight[find(i)] = weight.get(find(i), 0) + max(len(compact(t.text)), 1)
+    size: dict[int, int] = {}
+    for i in range(len(lines)):
+        size[find(i)] = size.get(find(i), 0) + 1
+    top = max(weight.values())
+    # Chỉ bỏ cụm NHỎ (≤ 3 dòng và < 25% ký tự cụm lớn nhất). Không chọn "một cụm duy nhất":
+    # màn hình thật thường có nhiều khối chữ tách rời (vd LoL: khối tổng + khối voucher) và
+    # chọn sai khối sẽ làm mất ô đáp án.
+    dropped = {k for k in weight if size[k] <= 3 and weight[k] < 0.25 * top}
+    keep = [t for i, t in enumerate(lines) if find(i) not in dropped]
+    drop = [t for i, t in enumerate(lines) if find(i) in dropped]
+    return keep, drop

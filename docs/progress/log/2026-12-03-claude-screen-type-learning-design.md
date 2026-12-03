@@ -74,6 +74,19 @@ Mã: `eval/spike/{ocr_all,show,analyze,analyze_color,keno_probe}.py` (RapidOCR +
 - Eval (`eval/run.py`, **chọn profile theo ground truth — "oracle"**, chưa có nhận dạng loại): 14 giá trị có đáp án đều đúng, trong đó 2 giá trị slot_audit OUT đúng sau làm tròn (`824.31`→824, `7323.44`→7323) nhưng quy tắc làm tròn chưa chốt (Q-001) nên giữ `rounding_unknown`; Meters OUT `16960.99` chưa có đáp án. Bỏ qua: keno, bill. Mẫu rất nhỏ, profile được viết sau khi đã xem chính các ảnh này → số liệu lạc quan, chưa phải độ chính xác thật.
 - pytest 43 passed, ruff + mypy sạch.
 
+## Đã làm (đợt 8 — quality gate, thử cắt màn hình)
+- `pipeline/screen.py`: `assess_quality` (blur = variance Laplacian, glare = tỷ lệ V>250; chỉ loại ảnh hỏng hẳn: blur<5, glare>60%), `decode`, `crop_screen` (nắn 4 góc đã biết → rộng 1600 px). `run_pipeline` giờ trả `rejected` + `reject_reasons` khi ảnh hỏng, ghi `quality` vào kết quả, và gắn lý do `screen_not_cropped` cho mọi trường vì OCR vẫn chạy trên ảnh gốc.
+- **Thất bại có chủ đích ghi lại**: bộ dò tứ giác màn hình bằng mặt nạ độ sáng cho khung sai (lol/keno còn lẫn QR và nhãn số máy; bảng đỏ cho tam giác cắt mất chữ — nắn theo khung đó sẽ làm mất số); dò biên Canny + ràng buộc "chứa ≥98% khung chữ OCR" cho 0/12. Nguyên nhân: màn hình bị mép ảnh cắt, viền LED sáng, overlay chỉ phủ một phần màn hình. Dò QR bằng `cv2.QRCodeDetector` cũng 0/12. Tôi đã **xóa** bộ dò thay vì để một detector gây hại.
+- Hệ quả: ADR-005 (không đọc ngoài màn hình) **chưa được đảm bảo** — chỉ may mắn là locator neo theo chữ/cấu trúc nên không chọn nhầm nhãn số máy. Cần: detector học máy (spec đã dự kiến v2, ≥300 ảnh gán khung) hoặc cho client gửi 4 góc / khung cắt; trong lúc chờ có thể lọc dòng OCR theo vùng chữ.
+- pytest 48 passed, ruff + mypy sạch; eval không đổi (không còn cắt nên số giống đợt 7).
+
+## Đã làm (đợt 9 — C + A: không cắt màn hình)
+- [ADR-012](../../DECISIONS.md) (tạm thời) điều chỉnh cách thực thi ADR-005 ở v1; sửa PIPELINE Bước 3 và LABELS.
+- `textlines.main_cluster`: loại cụm chữ nhỏ ở xa. Bản đầu "chọn một cụm lớn nhất" **sai**: trên `lol_m11_002` nó bỏ cả khối chứa đáp án (khối voucher dài hơn) → đổi sang chỉ bỏ cụm ≤3 dòng và <25% ký tự. Trên 12 OCR mẫu chỉ bỏ rác/ngày giờ/footer (`BAHELPXT`, `12/2/2026`, `Touch to see details`...), không mất ô đáp án.
+- `positional` bắt buộc `structure_signature` (regex); `slot_audit` có chữ ký `MZ{3}MP{3}MZMZ{4,5}MZ{6}MZ` (khớp cả 2 mẫu). Test: số lạ chen vào bị `structure_mismatch`; thiếu chữ ký → `missing_structure_signature`; `main_cluster` không bỏ khối lớn tách rời.
+- pytest 51 passed, ruff + mypy sạch; eval giữ nguyên 10/10 (chọn profile theo ground truth). Chữ ký slot_audit viết từ chính 2 ảnh mẫu → có thể quá khít, cần thêm ảnh để nới.
+- Chưa làm: test nhiễu trên ảnh thật (chỉ test tổng hợp), nhận dạng loại màn hình.
+
 ## Việc tiếp theo / bàn giao
 - Giai đoạn 2 tiếp: `table_cell` (keno cần bộ đọc số riêng trước), cắt/nắn màn hình, quality gate, nhận dạng loại màn hình để bỏ "oracle" khỏi eval.
 - ~~Lưu ảnh kiểm thử~~ — xong ở đợt 4 bên dưới. (Ghi chú: trước đó tôi nói "8 ảnh", thực tế chỉ có 7 ảnh mới trong phiên; cộng 5 ảnh có sẵn từ 2026-12-02 thành 12.)

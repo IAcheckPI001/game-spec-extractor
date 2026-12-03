@@ -50,7 +50,7 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 ### Giai đoạn 2 — Pipeline chung v1 (tuần 3–4)
 - [ ] Loader + JSON Schema cho profile nhãn; đồng bộ YAML → DB
 - [ ] Eval harness (`python eval/run.py`) + báo cáo — v0 xong (chấm in/out theo ground truth, chỉ nhãn có locator); chưa có báo cáo precision–coverage
-- [ ] Bước 1–4: đầu vào, quality gate, cắt & nắn màn hình, xác minh tiêu đề
+- [ ] Bước 1–4: đầu vào, quality gate ✅ (blur/glare, ngưỡng rộng; chưa có moire), cắt & nắn màn hình ⚠️ (có `crop_screen` nắn theo 4 góc; **chưa có bộ dò tứ giác** — mặt nạ độ sáng và biên Canny đều thất bại trên 12 ảnh, cần detector học máy hoặc người dùng chỉ góc), xác minh tiêu đề
 - [ ] Locator `row_anchor` ✅ (hàng theo y, khớp mờ ≥0.85, `exclude_rows`, `ambiguous_row`) + registry ✅; `positional` ✅ (`after`/`skip`/`index` theo kiểu ô P/Z/M/N + `structure_signature`; dòng "Nhãn:giá trị" cùng một ô OCR cũng được); còn `table_cell` (keno)
 - [ ] OCR nguồn A (PaddleOCR, 3 biến thể); parser; normalizer — normalizer ✅ (unit cent, rounding `truncate`/`round_half_up`/`unknown`, regex `raw_format`, Decimal); OCR tạm dùng RapidOCR 1 biến thể (extra `[ocr]`)
 - [x] OCR toàn ảnh → `text_lines` (`pipeline/ocr.py`; chưa cắt/nắn màn hình nên chưa phải "toàn màn hình")

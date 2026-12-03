@@ -138,8 +138,11 @@ def positional(lines: list[TextLine], spec: dict[str, Any]) -> Located:
     """Ô theo vị trí/cấu trúc khi không thấy chữ nhãn (docs/LABELS.md).
 
     spec.position = {after: [kind...], skip: [kind...], index: n}; spec.structure_signature
-    (tùy chọn) = chuỗi kiểu của MỌI ô số trên màn hình, sai → `structure_mismatch`.
+    (BẮT BUỘC, ADR-012) = regex khớp toàn bộ chuỗi kiểu của MỌI ô số trên màn hình; sai →
+    `structure_mismatch`. Chữ lạ chen vào làm đổi chuỗi nên bị bắt, thay vì lệch chỉ số âm thầm.
     """
+    if not spec.get("structure_signature"):
+        return Located(None, 0.0, reasons=["missing_structure_signature"])
     pos = spec["position"]
     cells = [t for t in sorted(lines, key=lambda t: (t.cy, t.x0)) if kind_of(t.text) in _CELL_KINDS]
     kinds = [kind_of(t.text) for t in cells]
@@ -156,8 +159,7 @@ def positional(lines: list[TextLine], spec: dict[str, Any]) -> Located:
     if idx >= len(cells):
         return Located(None, 0.0, reasons=["field_not_found"])
     reasons: list[str] = []
-    sig = spec.get("structure_signature")
-    if sig is not None and "".join(kinds) != sig:
+    if not re.fullmatch(spec["structure_signature"], "".join(kinds)):
         reasons.append("structure_mismatch")
     # Điểm thấp hơn row_anchor vì không có chữ nhãn xác nhận hàng.
     return Located(cells[idx], 0.8 if not reasons else 0.5, "", reasons)

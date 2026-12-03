@@ -42,9 +42,38 @@ def test_positional_after_run_and_skip() -> None:
     vals = ["$3,585.00", "39.00%", "61.00%", "88.27%", "$2,250.00"]
     vals += ["$0.00"] * 5 + ["S824.31"]
     lines = [tl(v, 200, 40 + 20 * i) for i, v in enumerate(vals)]
-    in_ = positional(lines, {"position": {"after": ["P", "P", "P"], "index": 0}})
+    sig = "MP{3}MZ{5}M"
+    in_ = positional(
+        lines, {"position": {"after": ["P", "P", "P"], "index": 0}, "structure_signature": sig}
+    )
     assert in_.line is not None and in_.line.text == "$2,250.00"
-    out = positional(lines, {"position": {"after": ["Z"] * 4, "skip": ["Z"], "index": 0}})
-    assert out.line is not None and out.line.text == "S824.31"
-    miss = positional(lines, {"position": {"after": ["Z"] * 9}})
+    spec = {"position": {"after": ["Z"] * 4, "skip": ["Z"], "index": 0}, "structure_signature": sig}
+    out = positional(lines, spec)
+    assert out.line is not None and out.line.text == "S824.31" and not out.reasons
+    miss = positional(lines, {"position": {"after": ["Z"] * 9}, "structure_signature": sig})
     assert miss.line is None and "structure_mismatch" in miss.reasons
+
+
+def test_positional_requires_signature() -> None:
+    res = positional([tl("1", 0, 0)], {"position": {"index": 0}})
+    assert res.line is None and res.reasons == ["missing_structure_signature"]
+
+
+def test_positional_stray_number_is_caught() -> None:
+    """Số lạ chen vào (vd nhãn số máy) làm lệch chỉ số → phải ra structure_mismatch."""
+    vals = ["10416", "10416", "0", "7580", "17996", "0", "0", "N/A"]
+    lines = [tl(v, 190, 230 + 20 * i) for i, v in enumerate(vals)]
+    lines.append(tl("11", 20, 100))  # số máy ở phía trên bảng
+    res = positional(lines, {"position": {"index": 4}, "structure_signature": "N{8}"})
+    assert "structure_mismatch" in res.reasons
+
+
+def test_main_cluster_drops_only_small_far_clusters() -> None:
+    from specsnap.pipeline.textlines import main_cluster
+
+    block_a = [tl(f"LINE NUMBER {i}", 50, 100 + 12 * i) for i in range(10)]
+    block_b = [tl(f"OTHER BLOCK {i}", 50, 400 + 12 * i) for i in range(8)]  # khối lớn tách rời
+    stray = [tl("12/2/2026", 300, 900)]
+    keep, drop = main_cluster(block_a + block_b + stray)
+    assert [t.text for t in drop] == ["12/2/2026"]
+    assert len(keep) == 18
