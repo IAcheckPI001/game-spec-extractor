@@ -14,13 +14,15 @@ from typing import Any
 
 import yaml
 
-from specsnap.pipeline import ocr, screen, stub
+from specsnap.pipeline import ocr, screen, stickers, stub
 from specsnap.pipeline.fingerprint import Fingerprint, compute
+from specsnap.pipeline.generic_vision import GENERIC_VISION_PROFILE
 from specsnap.pipeline.locators import REGISTRY
 from specsnap.pipeline.match import match
 from specsnap.pipeline.normalize import normalize
 from specsnap.pipeline.stub import PipelineOutput
 from specsnap.pipeline.textlines import TextLine, main_cluster
+from specsnap.pipeline.vision import VisionReader, VisionReading, verify_reads
 
 log = logging.getLogger(__name__)
 
@@ -97,10 +99,155 @@ def extract_fields(lines: list[TextLine], profile: dict[str, Any]) -> dict[str, 
     return out
 
 
-def run_pipeline(image: bytes, label_hint: str | None) -> PipelineOutput:
+def vision_fields(
+    image: bytes,
+    lines: list[TextLine],
+    profile: dict[str, Any],
+    reader: VisionReader,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
+    """IN/OUT từ Vision LLM (nguồn B) qua kiểm chứng cục bộ (lớp B); không bao giờ accepted."""
+    cfg = profile["vision"]
+    variants: list[str] = list(cfg.get("reads", ["original"]))
+    reads: list[VisionReading] = []
+    checks: list[dict[str, Any]] = []
+    error: str | None = None
+    for v in variants:
+        try:
+            reads.append(reader.read(image, cfg["prompt"], variant=v))
+        except Exception as exc:  # noqa: BLE001 — mạng/API lỗi không được làm hỏng cả job
+            error = type(exc).__name__
+            log.warning("vision read (%s) lỗi: %r", v, exc)
+    checks.append(
+        {
+            "check": "vision_reads",
+            "passed": error is None and len(reads) == len(variants),
+            "detail": f"{len(reads)}/{len(variants)} lần đọc" + (f"; lỗi {error}" if error else ""),
+        }
+    )
+    ocr_texts = [t.text for t in lines]
+    fields: dict[str, dict[str, Any]] = {}
+    candidates: dict[str, Any] = {}
+    for name in ("in", "out"):
+        spec = profile["fields"][name]
+        fld = stub._empty_field()
+        fld["reasons"] = ["vision_proposed"]
+        if not reads:
+            fld["status"] = "unreadable"
+            fld["reasons"].append("vision_unavailable")
+            fields[name] = fld
+            continue
+        ver = verify_reads(
+            reads,
+            f"{name}_raw",
+            raw_format=spec["raw_format"],
+            unit=spec["unit"],
+            rounding=str(spec.get("rounding", "unknown")),
+            ocr_texts=ocr_texts,
+        )
+        candidates[name] = ver.candidates
+        fld["reasons"] += ver.reasons + ["screen_not_cropped"]
+        fld["unit"] = spec["unit"]
+        fld["rounding"] = spec.get("rounding", "unknown")
+        if ver.raw is None:
+            fld["status"] = "unreadable"
+        else:
+            n = normalize(
+                ver.raw,
+                raw_format=spec["raw_format"],
+                unit=spec["unit"],
+                rounding=str(spec.get("rounding", "unknown")),
+            )
+            fld["raw"] = ver.raw
+            fld["reasons"] += n.reasons
+            fld["status"] = "needs_review"
+            if n.value is not None:
+                fld["value"] = (
+                    int(n.value) if n.value == n.value.to_integral_value() else str(n.value)
+                )
+        fields[name] = fld
+    return fields, candidates, checks
+
+
+def _sticker_step(image: bytes, img: Any, mode: str) -> tuple[bytes, list[dict[str, Any]]]:
+    """Cờ kiểm thử tô đen tem QR (ADR-014): off = bỏ qua; shadow = chỉ ghi; on = tô đen thật."""
+    if mode not in ("shadow", "on") or img is None:
+        return image, []
+    if not stickers.available():
+        return image, [
+            {"check": "sticker_mask", "passed": False, "detail": f"mode={mode}; thiếu zxing-cpp"}
+        ]
+    dets = stickers.detect(img)
+    applied = mode == "on" and bool(dets)
+    detail = f"mode={mode} qr={len(dets)} masked={applied}"
+    log.info("sticker_mask %s boxes=%s", detail, [d.mask for d in dets])
+    work = stickers.encode(stickers.apply_mask(img, dets)) if applied else image
+    return work, [{"check": "sticker_mask", "passed": True, "detail": detail}]
+
+
+def _select_profile(
+    lines: list[TextLine], vision: VisionReader | None
+) -> tuple[dict[str, Any] | None, list[str], list[dict[str, Any]]]:
+    """Luồng chỉ-có-ảnh (ADR-015): chọn profile bằng `match`; lạ → Vision tổng quát.
+
+    Trả (profile | None, lý do gắn vào trường, checks). None = không xử lý được (cổng Vision đóng).
+    """
+    res = match(compute(lines), load_fingerprint_store())
+    detail = (
+        f"template={res.template} reason={res.reason} score={res.score:.2f} "
+        f"runner_up={res.runner_up}:{res.runner_up_score:.2f}"
+    )
+    log.info("screen_match %s", detail)
+    if res.template is not None:
+        p = load_profile(res.template)
+        if p is not None and (_supported(p) or ("vision" in p and vision is not None)):
+            return (
+                p,
+                ["screen_auto_matched"],
+                [{"check": "screen_match", "passed": True, "detail": detail}],
+            )
+        detail += "; template không dùng được (chưa có profile/locator hoặc cổng Vision đóng)"
+    check = {"check": "screen_match", "passed": False, "detail": detail}
+    if vision is not None:
+        return GENERIC_VISION_PROFILE, ["screen_unknown"], [check]
+    gate = {
+        "check": "vision_gate",
+        "passed": False,
+        "detail": "màn hình lạ cần Vision LLM nhưng cổng allow_external_llm đang tắt",
+    }
+    return None, [], [check, gate]
+
+
+def run_pipeline(
+    image: bytes,
+    label_hint: str | None,
+    *,
+    vision: VisionReader | None = None,
+    sticker_mask: str = "off",
+    match_select: bool = False,
+) -> PipelineOutput:
+    """`vision`: reader đã qua cổng allow_external_llm (do worker quyết định); None = không gọi.
+
+    `sticker_mask`: cờ kiểm thử off|shadow|on (xem `_sticker_step`).
+    `match_select`: cờ kiểm thử luồng chỉ-có-ảnh (ADR-015) — không có profile từ nhãn thì để
+    `match` chọn; màn hình lạ → Vision tổng quát nếu cổng mở.
+    """
     profile = load_profile(label_hint) if label_hint else None
-    if profile is None or not _supported(profile) or not ocr.available():
+    selecting = profile is None and match_select
+    if not ocr.available() or (profile is None and not selecting):
         return stub.run_pipeline(image, label_hint)
+    if profile is not None:
+        use_vision = not _supported(profile) and "vision" in profile
+        if not _supported(profile) and not (use_vision and vision is not None):
+            out = stub.run_pipeline(image, label_hint)
+            if use_vision:
+                out.checks.append(
+                    {
+                        "check": "vision_gate",
+                        "passed": False,
+                        "detail": "nhãn cần Vision LLM nhưng cổng allow_external_llm đang tắt",
+                    }
+                )
+            return out
     t0 = time.perf_counter()
     img = screen.decode(image)
     quality = screen.assess_quality(img) if img is not None else None
@@ -113,17 +260,39 @@ def run_pipeline(image: bytes, label_hint: str | None) -> PipelineOutput:
         out.confirmation_required = False
         out.confirmation_reason = None
         return out
-    lines, dropped = main_cluster(ocr.read_text_lines(image))
+    work, sticker_checks = _sticker_step(image, img, sticker_mask)
+    lines, dropped = main_cluster(ocr.read_text_lines(work))
     t_ocr = time.perf_counter()
-    fields = extract_fields(lines, profile)
+    candidates: dict[str, Any] | None = None
+    extra_checks: list[dict[str, Any]] = list(sticker_checks)
+    auto_reasons: list[str] = []
+    if selecting:
+        chosen, auto_reasons, sel_checks = _select_profile(lines, vision)
+        extra_checks += sel_checks
+        if chosen is None:
+            out = stub.run_pipeline(image, label_hint)
+            out.checks += extra_checks
+            out.quality = quality.as_dict() if quality else {}
+            return out
+        profile = chosen
+    assert profile is not None
+    use_vision = not _supported(profile) and "vision" in profile
+    if use_vision and vision is not None:
+        fields, candidates, vchecks = vision_fields(work, lines, profile, vision)
+        extra_checks += vchecks
+    else:
+        fields = extract_fields(lines, profile)
     for f in fields.values():
         f["status"] = "needs_review" if f["status"] != "unreadable" else "unreadable"
-        f["reasons"] += ["pipeline_v1_unscored", "screen_not_cropped"]
+        f["reasons"] += auto_reasons + ["pipeline_v1_unscored"]
+        if "screen_not_cropped" not in f["reasons"]:
+            f["reasons"].append("screen_not_cropped")
     # ADR-012: chưa cắt màn hình; chữ lẻ ở xa cụm chính đã bị loại trước locator.
     return PipelineOutput(
         decision="needs_review",
         fields=fields,
         quality=quality.as_dict() if quality else {},
+        candidates=candidates,
         checks=[
             {
                 "check": "pipeline_v1",
@@ -135,7 +304,8 @@ def run_pipeline(image: bytes, label_hint: str | None) -> PipelineOutput:
                 "passed": True,
                 "detail": f"loại {len(dropped)} dòng chữ lẻ ngoài cụm chính",
             },
-            shadow_match(lines, label_hint),
+            *([] if selecting else [shadow_match(lines, label_hint)]),
+            *extra_checks,
         ],
         timings_ms={
             "ocr": round((t_ocr - t0) * 1000),

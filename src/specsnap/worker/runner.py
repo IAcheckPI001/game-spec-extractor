@@ -4,14 +4,17 @@ import asyncio
 import contextlib
 import logging
 from datetime import datetime, timedelta
+from functools import partial
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from specsnap.core.config import Settings
 from specsnap.db.base import utcnow
-from specsnap.db.models import ExtractionJob, ExtractionResult, UsageEvent
+from specsnap.db.models import ExtractionJob, ExtractionResult, Organization, UsageEvent
 from specsnap.pipeline.run import run_pipeline
 from specsnap.pipeline.stub import PipelineOutput
+from specsnap.pipeline.vision import VisionReader
 from specsnap.queue.base import JobQueue
 from specsnap.storage.base import ObjectStore
 
@@ -39,6 +42,22 @@ class Worker:
         self._queue = queue
         self._store = store
         self._stop = asyncio.Event()
+        self._vision: VisionReader | None = None
+
+    def _vision_for(self, org_settings: dict[str, Any]) -> VisionReader | None:
+        """Cổng gửi ảnh ra ngoài (ADR-013): công tắc tổng + API key + org không tắt."""
+        s = self.settings
+        if not s.allow_external_llm or not s.anthropic_api_key:
+            return None
+        if org_settings.get("allow_external_llm", True) is False:
+            return None
+        if self._vision is None:
+            from specsnap.pipeline.vision import AnthropicVisionReader
+
+            self._vision = AnthropicVisionReader(
+                s.anthropic_api_key, s.vision_model, timeout_s=s.vision_timeout_s
+            )
+        return self._vision
 
     def stop(self) -> None:
         self._stop.set()
@@ -65,10 +84,22 @@ class Worker:
                 await self._fail(job_id, "image_missing", "Ảnh gốc không còn", final=True)
                 return
             key, label = job.original_object_key, job.label
+            org = await session.get(Organization, job.org_id)
+            org_settings = org.settings if org is not None else {}
+        vision = self._vision_for(org_settings)
         try:
             image = await self._store.get(key)
             output = await asyncio.wait_for(
-                asyncio.to_thread(run_pipeline, image, label),
+                asyncio.to_thread(
+                    partial(
+                        run_pipeline,
+                        image,
+                        label,
+                        vision=vision,
+                        sticker_mask=self.settings.sticker_mask,
+                        match_select=self.settings.match_select,
+                    )
+                ),
                 timeout=self.settings.job_timeout_s,
             )
         except Exception as exc:  # noqa: BLE001 — mọi lỗi pipeline đều phải được ghi nhận

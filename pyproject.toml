@@ -31,8 +31,10 @@ dev = [
     "types-PyYAML",
 ]
 # OCR cho pipeline v1 và eval/spike; thiếu thì pipeline rơi về bản giả.
+vision = ["anthropic"]  # nguồn B (ADR-013); import lười, chỉ cần khi bật allow_external_llm
 ocr = [
     "rapidocr-onnxruntime",
+    "zxing-cpp",
     "opencv-python-headless",
     "numpy",
 ]
@@ -63,7 +65,7 @@ files = ["src"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["rapidocr_onnxruntime", "cv2"]
+module = ["rapidocr_onnxruntime", "cv2", "zxingcpp"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

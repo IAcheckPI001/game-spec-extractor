@@ -1,0 +1,179 @@
+"""Nguồn B — Vision LLM đề xuất IN/OUT (docs/PIPELINE.md Bước 6, ADR-010, ADR-013).
+
+Vision LLM CHỈ ĐỀ XUẤT: kết quả luôn qua kiểm chứng cục bộ (verify_reads) và người dùng xác nhận;
+không bao giờ là nguồn duy nhất cho giá trị `accepted`. Ảnh chỉ được gửi khi cổng
+`allow_external_llm` bật (cấu hình dịch vụ + org) và có API key.
+"""
+
+import base64
+import json
+import logging
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Protocol, cast
+
+import cv2
+import numpy as np
+
+from specsnap.pipeline.normalize import normalize
+
+log = logging.getLogger(__name__)
+
+MAX_SIDE = 1568  # cạnh dài tối đa gửi đi (giảm chi phí; đủ cho ảnh chụp ~500–1500 px)
+
+SYSTEM = (
+    "You read numbers from photos of gaming-machine service screens. "
+    "Answer ONLY with a JSON object. Never guess: if a value is not clearly legible, use null. "
+    "Copy digits exactly as shown (keep the decimal part). Do not compute or infer values."
+)
+
+
+@dataclass
+class VisionReading:
+    in_raw: str | None
+    out_raw: str | None
+    variant: str = "original"
+    notes: str | None = None
+
+
+class VisionReader(Protocol):
+    def read(
+        self, image: bytes, instructions: str, *, variant: str = "original"
+    ) -> VisionReading: ...
+
+
+def prepare_image(image: bytes, variant: str = "original") -> tuple[bytes, str]:
+    """Giải mã, thu nhỏ về MAX_SIDE; `enhanced` = tăng tương phản (lần đọc độc lập thứ hai)."""
+    img = cv2.imdecode(np.frombuffer(image, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError("không giải mã được ảnh")
+    h, w = img.shape[:2]
+    s = MAX_SIDE / max(h, w)
+    if s < 1:
+        img = cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    if variant == "enhanced":
+        lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+        lab[:, :, 0] = cv2.createCLAHE(2.0, (8, 8)).apply(lab[:, :, 0])
+        img = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+    ok, buf = cv2.imencode(".png", img)
+    if not ok:
+        raise ValueError("không mã hóa được ảnh")
+    return buf.tobytes(), "image/png"
+
+
+def parse_json_object(text: str) -> dict[str, Any]:
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    if not m:
+        raise ValueError(f"phản hồi không có JSON: {text[:120]!r}")
+    obj = json.loads(m.group(0))
+    if not isinstance(obj, dict):
+        raise ValueError("JSON không phải object")
+    return obj
+
+
+def _as_raw(v: Any) -> str | None:
+    if v is None:
+        return None
+    s = str(v).strip()
+    return s or None
+
+
+class AnthropicVisionReader:
+    """Gọi Claude qua Messages API. Lỗi mạng/API ném ra để pipeline ghi `vision_unavailable`."""
+
+    def __init__(self, api_key: str, model: str, *, timeout_s: float = 30.0) -> None:
+        import anthropic
+
+        self._client = anthropic.Anthropic(api_key=api_key, timeout=timeout_s, max_retries=1)
+        self._model = model
+
+    def read(self, image: bytes, instructions: str, *, variant: str = "original") -> VisionReading:
+        data, media = prepare_image(image, variant)
+        content: list[dict[str, Any]] = [
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": media,
+                    "data": base64.b64encode(data).decode(),
+                },
+            },
+            {"type": "text", "text": instructions},
+        ]
+        resp = self._client.messages.create(
+            model=self._model,
+            max_tokens=2000,  # 300 từng làm phản hồi rỗng (stop_reason=max_tokens) với bill/keno
+            system=SYSTEM,
+            messages=cast(Any, [{"role": "user", "content": content}]),
+        )
+        text = "".join(getattr(b, "text", "") for b in resp.content)
+        if not text.strip():
+            raise ValueError(f"phản hồi rỗng (stop_reason={resp.stop_reason})")
+        obj = parse_json_object(text)
+        return VisionReading(
+            _as_raw(obj.get("in_raw")),
+            _as_raw(obj.get("out_raw")),
+            variant,
+            _as_raw(obj.get("notes")),
+        )
+
+
+# ---------- Lớp B: kiểm chứng cục bộ ----------
+@dataclass
+class VerifiedField:
+    raw: str | None
+    reasons: list[str] = field(default_factory=list)
+    candidates: list[str | None] = field(default_factory=list)
+
+
+def _digits(s: str) -> str:
+    return re.sub(r"\D", "", s)
+
+
+def verify_reads(
+    reads: list[VisionReading],
+    which: str,
+    *,
+    raw_format: str,
+    unit: str,
+    rounding: str,
+    ocr_texts: list[str],
+) -> VerifiedField:
+    """Kiểm tra các lần đọc của một trường (`in_raw`/`out_raw`).
+
+    - định dạng: phải khớp `raw_format` sau khi chuẩn hóa (không khớp → bỏ);
+    - đồng thuận: mọi lần đọc phải ra cùng một giá trị, nếu không → `vision_disagree`;
+    - OCR cục bộ: nếu có dòng OCR chứa đúng chuỗi chữ số → `ocr_corroborated`, ngược lại
+      `ocr_not_corroborated` (không phải lỗi; chỉ báo hiệu chưa có nguồn thứ hai độc lập).
+    """
+    raws = [getattr(r, which) for r in reads]
+    out = VerifiedField(None, [], raws)
+    valid: list[str] = []
+    for raw in raws:
+        if raw is None:
+            out.reasons.append("vision_null")
+            continue
+        n = normalize(raw, raw_format=raw_format, unit=unit, rounding=rounding)
+        if n.value is None:
+            out.reasons.append("vision_bad_format")
+            continue
+        valid.append(raw)
+    if not valid:
+        return out
+    if len({_digits(v) for v in valid}) > 1 or len(valid) < len(raws):
+        out.reasons.append("vision_disagree")
+    out.raw = valid[0]
+    want = _digits(valid[0])
+    corroborated = any(want and want in _digits(t) for t in ocr_texts)
+    out.reasons.append("ocr_corroborated" if corroborated else "ocr_not_corroborated")
+    return out
+
+
+def default_reader_factory(api_key: str | None, model: str) -> Callable[[], VisionReader | None]:
+    def make() -> VisionReader | None:
+        if not api_key:
+            return None
+        return AnthropicVisionReader(api_key, model)
+
+    return make

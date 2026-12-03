@@ -61,7 +61,7 @@ async def test_pipeline_error_retries_then_fails(
     key = await env.make_key()
     job_id = (await env.upload(key)).json()["id"]
 
-    def boom(image: bytes, label: str | None) -> PipelineOutput:
+    def boom(image: bytes, label: str | None, **_: object) -> PipelineOutput:
         raise RuntimeError("OCR hỏng")
 
     monkeypatch.setattr(runner, "run_pipeline", boom)

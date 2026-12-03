@@ -1,6 +1,7 @@
 """Cấu hình dịch vụ, đọc từ biến môi trường `SPECSNAP_*` (docs/ARCHITECTURE.md §7)."""
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -22,6 +23,19 @@ class Settings(BaseSettings):
 
     backup_dir: Path = Path("backups")
     backup_keep: int = 14
+
+    # Vision LLM (ADR-013). Công tắc tổng mặc định TẮT: ảnh chỉ rời máy chủ khi bật rõ ràng
+    # VÀ có API key VÀ org không tắt (organizations.settings.allow_external_llm, mặc định true).
+    allow_external_llm: bool = False
+    anthropic_api_key: str | None = None
+    vision_model: str = "claude-sonnet-5-5"
+    vision_timeout_s: float = 20.0  # mỗi lần gọi; 2 lần đọc + OCR phải nằm trong job_timeout_s
+
+    # Cờ kiểm thử tô đen tem QR (ADR-014): off | shadow (chỉ ghi) | on (tô đen trước OCR/Vision).
+    sticker_mask: Literal["off", "shadow", "on"] = "off"
+
+    # Cờ kiểm thử luồng chỉ-có-ảnh (ADR-015): không có nhãn → `match` chọn profile; lạ → Vision.
+    match_select: bool = False
 
     run_worker: bool = True
     run_janitor: bool = True

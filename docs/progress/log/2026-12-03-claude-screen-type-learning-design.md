@@ -104,7 +104,27 @@ Mã: `eval/spike/{ocr_all,show,analyze,analyze_color,keno_probe}.py` (RapidOCR +
 - Cảnh báo đo lường: kho seed chứa chính 24 ảnh dùng để thử, nên chạy lại trên các ảnh đó là **trong mẫu**, điểm bị thổi phồng; số liệu thật chỉ đến từ ảnh mới hoặc từ leave-one-out. Kho seed là chuẩn bị tạm — đến khi có bảng `screen_templates` (ADR-010) thì thay.
 - pytest 61 passed, ruff + mypy sạch.
 
+## Đã làm (đợt 13 — keno qua Vision LLM, A + B)
+- Chủ dự án: "các ảnh publish được gửi ra ngoài" → ghi [ADR-013](../../DECISIONS.md) (trả lời Q-005 theo hướng cho phép). Mã: `pipeline/vision.py` (`AnthropicVisionReader`, `prepare_image`, `verify_reads`), nhánh Vision trong `pipeline/run.py` (`vision_fields`), khối `vision:` + prompt trong `labels/keno.yaml`, cổng `Worker._vision_for` (3 điều kiện), cấu hình `SPECSNAP_ALLOW_EXTERNAL_LLM` (mặc định false) / `_ANTHROPIC_API_KEY` / `_VISION_MODEL`, extra `[vision]`.
+- Lớp B: mỗi trường đọc 2 lần (ảnh gốc + tăng tương phản); định dạng `raw_format`; đồng thuận (`vision_disagree`); đối chiếu OCR cục bộ; LLM trả `null` khi không chắc. Luôn `needs_review`.
+- Test (reader giả): parse JSON, đồng thuận/bất đồng/sai định dạng, cổng đóng khi thiếu công tắc/key/org từ chối, keno end-to-end có 2 lần gọi, không có vision → `vision_gate`, lỗi API bị chứa. pytest 70 passed, ruff + mypy sạch. Sửa 1 test cũ (monkeypatch `run_pipeline` cần nhận `**kw`).
+- **CHƯA kiểm chứng**: gọi API thật (không có key trong môi trường dev), độ chính xác trên ảnh keno, độ trễ/chi phí, `job_timeout_s` mặc định 60 s có thể không đủ khi bật vision (khuyến nghị ≥ 90). Hai lần đọc đồng thuận không chứng minh đúng.
+
+## Đã làm (đợt 14 — spike tem QR + tô đen sau cờ kiểm thử)
+- Spike `eval/spike/sticker_spike.py` (24 ảnh, 4 bộ dò): zxing-cpp dò 7/24 (keno 4, lol 3), 0 lấn ô đáp án; OpenCV QR báo nhầm vào vùng giá trị (3); "mảng trắng" khoanh nhầm chữ số keno → loại. Lưu ý: keno chưa có khung đáp án nên số "0 lấn" của bộ dò mảng trắng không đáng tin.
+- Chủ dự án: "tích hợp nhưng ở trạng thái cờ kiểm thử". Mã: `pipeline/stickers.py` (zxing, nới khung 1× bề rộng QR sang hai bên để phủ số máy), `run_pipeline(..., sticker_mask=)`, cấu hình `SPECSNAP_STICKER_MASK` = off (mặc định) | shadow | on, check `sticker_mask`, extra `ocr` thêm `zxing-cpp`. [ADR-014](../../DECISIONS.md) (Proposed).
+- Đối chiếu off vs on trên 24 ảnh (profile oracle): giá trị + trạng thái không đổi; `on` che 3 ảnh lol. Test `tests/test_stickers.py`. pytest 73 passed (trước khi thêm file test: 70 + 3), ruff + mypy sạch.
+- **Chưa làm**: đo trên ảnh mới ngoài 24 ảnh; keno thật qua Vision với `on`; tích hợp vào `eval/run.py` (chưa có tùy chọn bật mask).
+
+## Đã làm (đợt 15 — luồng chỉ-có-ảnh, Vision thật lần đầu)
+- [ADR-015](../../DECISIONS.md): cờ `SPECSNAP_MATCH_SELECT` (mặc định false); `run._select_profile`; `pipeline/generic_vision.py` (Vision tổng quát cho màn hình lạ / template không có profile như `bill`); `eval/run.py` viết lại: mặc định chỉ-có-ảnh, bỏ oracle, thêm `--with-label/--vision/--mask/--dir/--no-select`, verdict `NOT_RUN`. Test `tests/test_select.py`; sửa `test_vision` không đọc `.env` thật. pytest 78 passed, ruff + mypy sạch.
+- Eval chỉ-có-ảnh, không Vision: nhận dạng 24/24 (**leave-in**, không phải LOO). Trường lol/meters/red/slot: giá trị đúng hoặc có cờ, 0 sai im lặng (như trước).
+- **Vision thật lần đầu** (`claude-sonnet-5-5`, 6 ảnh keno + bill, tổng ~28 lần gọi): lỗi đầu tiên `max_tokens=300` → phản hồi rỗng (stop_reason=max_tokens); tăng lên 2000. Keno sau sửa: 12 trường → 8 đúng (5 chính xác + 3 đúng sau cắt phần thập phân, Q-001), 4 có cờ (`vision_null`/`vision_disagree`), **0 sai im lặng**. Một lần đọc sai (4654.10 thay vì 4684.10, ảnh keno_m08_001) bị bắt bởi bất đồng giữa 2 lần đọc. Ảnh `keno_m08_002` null cả 2 lần. `bill` (Vision tổng quát): in=4602, out=0/null (không có đáp án).
+- **Chưa làm**: đo LOO thật của `match` trên ảnh mới; bật `SPECSNAP_MATCH_SELECT` ở API thật; tích hợp `--mask` vào đánh giá keno kèm Vision.
+
 ## Việc tiếp theo / bàn giao
+- Thu số liệu `SPECSNAP_STICKER_MASK=shadow/on` trên nhiều ảnh thật; đạt (0 che trúng đáp án, không xấu đi) mới chuyển ADR-014 sang Accepted và đổi mặc định.
+- Cấp `SPECSNAP_ANTHROPIC_API_KEY`, chạy thử keno thật trên 6 ảnh `datasets/keno/`, đo độ chính xác so với đáp án; chốt Q-001 (làm tròn) để keno có đáp án nguyên.
 - Thu log `screen_match_shadow` trên ảnh mới (ngoài 24 ảnh seed) để chốt ngưỡng; chưa cho `match` chọn locator. Bỏ chế độ oracle trong eval sau khi có số liệu.
 - Giai đoạn 2 tiếp: `table_cell` (keno cần bộ đọc số riêng trước), cắt/nắn màn hình, quality gate, nhận dạng loại màn hình để bỏ "oracle" khỏi eval.
 - ~~Lưu ảnh kiểm thử~~ — xong ở đợt 4 bên dưới. (Ghi chú: trước đó tôi nói "8 ảnh", thực tế chỉ có 7 ảnh mới trong phiên; cộng 5 ảnh có sẵn từ 2026-12-02 thành 12.)

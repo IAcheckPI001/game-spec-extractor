@@ -58,7 +58,8 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 
 ### Giai đoạn 2b — Nhận dạng loại màn hình & vòng học ([ADR-010](DECISIONS.md))
 - [x] **Spike trước** (xong 2026-12-03, mã ở `eval/spike/`, chi tiết ở [nhật ký phiên](progress/log/2026-12-03-claude-screen-type-learning-design.md)): (b) định vị ngược ổn định trên 5/6 loại, cần xử lý ô trùng giá trị; **keno (font điểm ảnh) OCR không đọc được số** → cần bộ nhận dạng chữ số riêng; (a) dấu vân tay chữ+cấu trúc **chưa tách được** cùng/khác loại → cần cắt/nắn màn hình + đặc trưng hình học/ảnh rồi spike lại. Thiết kế vòng học giữ nguyên, nhưng làm Giai đoạn 2 trước
-- [ ] Bộ nhận dạng chữ số cho keno (khớp glyph hoặc CNN nhỏ) — phát sinh từ spike
+- [x] Keno qua Vision LLM (nguồn B, [ADR-013](DECISIONS.md)): `pipeline/vision.py`, cổng 3 lớp, lớp B kiểm chứng cục bộ, test với reader giả. **Chưa chạy thử với API thật** (cần `SPECSNAP_ANTHROPIC_API_KEY`) và chưa đo độ chính xác trên ảnh keno
+- [ ] Bộ nhận dạng chữ số cho keno (khớp glyph hoặc CNN nhỏ) — dài hạn, huấn luyện từ số đã xác nhận để giảm gọi LLM
 - [ ] Spike lặp lại nhận dạng loại màn hình trên ảnh đã cắt/nắn, với ≥3 ảnh `confirmed` mỗi loại
 - [ ] Bảng `screen_templates`, `template_versions`, `template_samples`; nạp `keno`, `lol` thành template seed
 - [ ] Nhận dạng loại màn hình (Bước 4) + `match_score`; ngưỡng `match_accept` — v0 xong: `pipeline/fingerprint.py` (trigram chữ, chuỗi kiểu ô, histogram cột x chuẩn hóa theo cụm chữ) + `pipeline/match.py` (4 tín hiệu, bỏ tín hiệu không có thông tin, `ambiguous`/`below_threshold` → lạ). Leave-one-out 12 ảnh ở ngưỡng 0.7: 6 đúng, 0 nhầm, 6 lạ (3 hợp lý). **Chưa nối vào pipeline**, chưa lưu vào DB; keno thấp vì OCR không đọc số

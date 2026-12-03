@@ -16,7 +16,10 @@
 | ADR-009 | Chính sách lưu ảnh mặc định | Proposed | 2026-12-02 |
 | ADR-010 | Nhận dạng loại màn hình từ ảnh (không cần nhãn) + học mẫu từ xác nhận của người dùng | Accepted | 2026-12-03 |
 | ADR-011 | Lưu trữ bằng SQLite + thư mục cục bộ; hoãn Redis và PostgreSQL; chính sách dọn dữ liệu | Accepted | 2026-12-03 |
+| ADR-013 | Vision LLM đề xuất IN/OUT cho keno; ảnh được phép gửi ra ngoài; cổng 3 lớp + kiểm chứng cục bộ | Accepted | 2026-12-03 |
 | ADR-012 | v1 chưa cắt/nắn màn hình: bảo đảm ADR-005 ở mức locator và cụm chữ | Accepted (tạm thời) | 2026-12-03 |
+| ADR-015 | Luồng chỉ-có-ảnh: match chọn profile, màn hình lạ → Vision tổng quát (cờ `SPECSNAP_MATCH_SELECT`) | Proposed (thử nghiệm) | 2026-12-03 |
+| ADR-014 | Tô đen tem QR bằng zxing-cpp, đặt sau cờ kiểm thử `SPECSNAP_STICKER_MASK` (mặc định off) | Proposed (thử nghiệm) | 2026-12-03 |
 
 ---
 
@@ -129,6 +132,38 @@
   - Rate limit trong bộ nhớ không chính xác khi chạy nhiều tiến trình.
   - Kiểu dữ liệu đổi: `jsonb` → JSON (TEXT), `enum` → TEXT + CHECK, `text[]` → JSON, `timestamptz` → TEXT ISO 8601 UTC. Bỏ cột `embedding` kiểu `vector` (không có pgvector); so khớp loại màn hình dùng dấu vân tay, nếu cần embedding thì lưu BLOB và tính độ tương đồng trong ứng dụng.
   - Tài liệu phải sửa: [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md), [AGENTS.md](../AGENTS.md) mục 7.
+
+## ADR-015 — Luồng chỉ-có-ảnh: `match` chọn profile, màn hình lạ → Vision tổng quát (cờ kiểm thử)
+- **Trạng thái**: Proposed (thử nghiệm) · 2026-12-03 — chủ dự án: đầu vào chỉ là ảnh; làm 3 phần (match chọn profile, Vision dự phòng, eval bỏ oracle)
+- **Cụ thể hóa**: Bước 4/4c của [ADR-010](#adr-010--nhận-dạng-loại-màn-hình-từ-ảnh-không-cần-nhãn--học-mẫu-từ-xác-nhận-của-người-dùng)
+- **Quyết định**:
+  1. `SPECSNAP_MATCH_SELECT` (mặc định **false**). Bật: job không có profile từ nhãn → OCR → `match` (ngưỡng 0,7, biên 0,08). Khớp và template có profile dùng được → chạy locator/Vision của profile đó, mỗi trường gắn `screen_auto_matched`.
+  2. Không khớp (hoặc khớp nhưng không có profile/locator) → nếu cổng Vision mở: Vision tổng quát (`pipeline/generic_vision.py`, 2 lần đọc + lớp B), mỗi trường gắn `screen_unknown`; cổng đóng → bản giả + `vision_gate`.
+  3. Luôn `needs_review`, không bao giờ `accepted` (ADR-010: màn hình lạ không tự duyệt).
+  4. Eval mặc định chạy chỉ-có-ảnh (không oracle); `--with-label`, `--vision`, `--mask`, `--dir`, `--no-select`.
+- **Hệ quả / rủi ro**: Số đo nhận dạng 24/24 là **leave-in** (dấu vân tay seed dựng từ chính 24 ảnh) → không phản ánh ảnh mới; cần ảnh ngoài mẫu. Vision tổng quát có thể nhầm cột/hàng ở màn hình chưa thấy.
+
+## ADR-014 — Tô đen tem QR (mã + số máy) trước OCR/Vision, sau cờ kiểm thử
+- **Trạng thái**: Proposed (thử nghiệm) · 2026-12-03 — chủ dự án: tích hợp ở trạng thái cờ kiểm thử; chỉ xác nhận (Accepted, đổi mặc định) khi đo hiệu quả cao trên nhiều mẫu ảnh
+- **Cụ thể hóa**: cách thực thi [ADR-005](#adr-005--không-trích-xuất-dữ-liệu-ngoài-màn-hình) bằng "tô đen ngược" thay vì cắt màn hình ([ADR-012](#adr-012--v1-chưa-cắtnắn-màn-hình-bảo-đảm-không-đọc-ngoài-màn-hình-ở-mức-locator-và-cụm-chữ))
+- **Bối cảnh**: Spike 24 ảnh (`eval/spike/sticker_spike.py`): OpenCV QRCodeDetector báo nhầm vào vùng giá trị (3 lần), dò "mảng trắng" khoanh nhầm chính các chữ số keno; chỉ zxing-cpp dò 7/24 ảnh (keno 4, lol 3) và không lấn ô đáp án.
+- **Quyết định**:
+  1. `SPECSNAP_STICKER_MASK` = `off` (mặc định) | `shadow` (dò và ghi `checks[sticker_mask]`, không đổi ảnh) | `on` (tô đen vùng QR + dải số máy kề bên trước OCR, fingerprint và Vision).
+  2. Chỉ dùng mã QR làm mốc; không dùng heuristic "mảng trắng"/"chữ lẻ gần mép". QR chiếm > 5% diện tích ảnh bị bỏ qua. Không có zxing-cpp hoặc không thấy QR → ảnh giữ nguyên.
+  3. Điều kiện xác nhận: chạy `shadow`/`on` trên nhiều ảnh thật hơn; yêu cầu 0 lần che trúng ô đáp án và kết quả không xấu đi so với `off`.
+- **Hệ quả / rủi ro**: Chỉ phủ ảnh còn thấy QR (7/24 mẫu hiện có); tem bị cắt khỏi khung hoặc không có QR vẫn dựa vào ADR-012. Khung số máy là ước lượng (nới 1× bề rộng QR sang hai bên). Đối chiếu `off` vs `on` trên 24 ảnh: giá trị/trạng thái không đổi (3 ảnh lol bị che).
+
+## ADR-013 — Vision LLM đề xuất IN/OUT cho nhãn mà OCR cục bộ không đọc được (keno); ảnh được phép gửi ra ngoài
+- **Trạng thái**: Accepted · 2026-12-03 (chủ dự án: "các ảnh publish được gửi ra ngoài" → trả lời Q-005 theo hướng cho phép)
+- **Cụ thể hóa**: nguồn OCR B (ADR-008, Proposed) và Bước 4c của [ADR-010](#adr-010--nhận-dạng-loại-màn-hình-từ-ảnh-không-cần-nhãn--học-mẫu-từ-xác-nhận-của-người-dùng)
+- **Bối cảnh**: OCR cục bộ (RapidOCR) không đọc được số font điểm ảnh của keno; Vision LLM đọc được.
+- **Quyết định**:
+  1. Profile có khối `vision` (prompt + các biến thể ảnh) được trích bằng Claude qua Messages API **chỉ khi** profile chưa có locator cục bộ chạy được. Mặc định `claude-sonnet-5-5` (`SPECSNAP_VISION_MODEL`).
+  2. **Cổng gửi ảnh ra ngoài** — đủ cả ba: `SPECSNAP_ALLOW_EXTERNAL_LLM=true` (mặc định **false**), có `SPECSNAP_ANTHROPIC_API_KEY`, và `organizations.settings.allow_external_llm` không phải `false` (mặc định true). Thiếu một điều kiện → không gọi, trả bản giả kèm check `vision_gate`.
+  3. **Lớp B kiểm chứng cục bộ**: mỗi trường đọc 2 lần độc lập (ảnh gốc + ảnh tăng tương phản); phải khớp `raw_format`; hai lần đọc phải đồng thuận (không → `vision_disagree`); đối chiếu OCR cục bộ nếu có (`ocr_corroborated` / `ocr_not_corroborated`). LLM trả `null` khi không chắc (`vision_null`).
+  4. Kết quả luôn `needs_review`, trường có `reasons: ["vision_proposed", ...]`, `confidence` 0 (chưa chấm). Vision LLM **không bao giờ là nguồn duy nhất cho `accepted`** (giữ ADR-010). Lỗi mạng/API được chứa trong trường `unreadable` + `vision_unavailable`, không làm hỏng job.
+  5. Dài hạn: dùng số đã được người dùng xác nhận để huấn luyện bộ đọc cục bộ cho keno và giảm gọi LLM; lấy mẫu giám sát.
+- **Hệ quả / rủi ro**: Ảnh khách rời máy chủ (cần ghi trong chính sách dữ liệu của khách); chi phí và độ trễ mỗi ảnh (2 lần gọi); LLM có thể đọc sai hoặc nhầm cột/hàng — hai lần đọc đồng thuận **không** chứng minh đúng (cùng một mô hình có thể sai giống nhau), nên người dùng xác nhận vẫn bắt buộc; chưa chạy thử với API thật (chưa có key trong môi trường dev).
 
 ## ADR-012 — v1 chưa cắt/nắn màn hình: bảo đảm "không đọc ngoài màn hình" ở mức locator và cụm chữ
 - **Trạng thái**: Accepted · 2026-12-03 (theo đề xuất C + A của agent, chủ dự án đồng ý) — tạm thời, hiệu lực đến khi có bộ cắt màn hình

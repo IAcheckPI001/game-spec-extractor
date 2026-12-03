@@ -35,5 +35,19 @@ fields:
     rounding: TBD                     # chưa chốt — Q-001
     min: 0
 
+# Nguồn B (ADR-013): OCR cục bộ không đọc được số font điểm ảnh → Vision LLM đề xuất, lớp B
+# kiểm chứng (định dạng + hai lần đọc độc lập phải đồng thuận). Chỉ chạy khi cổng allow_external_llm bật.
+vision:
+  reads: ["original", "enhanced"]
+  prompt: >
+    This is a photo of the TERMINAL AUDIT screen of a keno machine (pixel font, often photographed
+    at an angle, sometimes partly cut off). The table has the columns MASTER, PERIOD and DAILY and
+    the rows CASH IN, CASHOUT, CASHPLAY, CASHWON, NETHOLD, ADJ NET. Read ONLY the MASTER column.
+    Return JSON {"in_raw": <MASTER value on the CASH IN row>, "out_raw": <MASTER value on the
+    CASHOUT row>, "notes": <very short remark>}. Values look like 6980.00 (digits, a dot, two
+    decimals; no currency sign). Do not confuse CASHOUT with CASHPLAY or CASHWON. If the row-label
+    column is cut off, or you cannot tell which row or column a number belongs to, or a value is
+    not clearly legible, use null for it.
+
 thresholds:
   field_accept: 0.92                  # tạm thời, hiệu chỉnh sau eval
