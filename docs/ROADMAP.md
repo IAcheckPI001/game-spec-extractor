@@ -61,7 +61,7 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [ ] Bộ nhận dạng chữ số cho keno (khớp glyph hoặc CNN nhỏ) — phát sinh từ spike
 - [ ] Spike lặp lại nhận dạng loại màn hình trên ảnh đã cắt/nắn, với ≥3 ảnh `confirmed` mỗi loại
 - [ ] Bảng `screen_templates`, `template_versions`, `template_samples`; nạp `keno`, `lol` thành template seed
-- [ ] Nhận dạng loại màn hình (Bước 4) + `match_score`; ngưỡng `match_accept`
+- [ ] Nhận dạng loại màn hình (Bước 4) + `match_score`; ngưỡng `match_accept` — v0 xong: `pipeline/fingerprint.py` (trigram chữ, chuỗi kiểu ô, histogram cột x chuẩn hóa theo cụm chữ) + `pipeline/match.py` (4 tín hiệu, bỏ tín hiệu không có thông tin, `ambiguous`/`below_threshold` → lạ). Leave-one-out 12 ảnh ở ngưỡng 0.7: 6 đúng, 0 nhầm, 6 lạ (3 hợp lý). **Chưa nối vào pipeline**, chưa lưu vào DB; keno thấp vì OCR không đọc số
 - [ ] Màn hình lạ (Bước 4c): heuristic từ khóa; Vision LLM đề xuất khi `allow_external_llm`
 - [ ] Endpoint review mở rộng (`confirmed` / `values`) + `learning.outcome`
 - [ ] Định vị ngược từ số khách gửi; suy ra `unit`, bằng chứng `rounding`

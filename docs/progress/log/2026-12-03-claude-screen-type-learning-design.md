@@ -87,7 +87,25 @@ Mã: `eval/spike/{ocr_all,show,analyze,analyze_color,keno_probe}.py` (RapidOCR +
 - pytest 51 passed, ruff + mypy sạch; eval giữ nguyên 10/10 (chọn profile theo ground truth). Chữ ký slot_audit viết từ chính 2 ảnh mẫu → có thể quá khít, cần thêm ảnh để nới.
 - Chưa làm: test nhiễu trên ảnh thật (chỉ test tổng hợp), nhận dạng loại màn hình.
 
+## Đã làm (đợt 10 — fingerprint + match)
+- `pipeline/fingerprint.py`: trigram chữ cái, chuỗi kiểu ô số (P/Z/M/N/X), histogram 8 cột x chuẩn hóa theo hộp bao cụm chữ (bất biến tịnh tiến/phóng đại), số dòng; tuần tự hóa JSON. `pipeline/match.py`: 4 tín hiệu (text 0.35, struct 0.25, geom 0.25, rows 0.15), tín hiệu không có thông tin (ít chữ) bị bỏ và chia lại trọng số; trả `matched` / `below_threshold` / `ambiguous` / `no_templates`; mặc định `accept=0.7`, `margin=0.08`.
+- Đo (`eval/spike/loo_match.py`, leave-one-out, loại = profile): so với spike cũ (cùng loại min 0.00), nay cùng loại lol/bảng đỏ có nhãn/slot_audit đạt 0.76–0.83, khác loại cao nhất 0.65 (bill ↔ red_numeric, hai bảng chỉ-số). Ngưỡng 0.7: 6 đúng, **0 nhầm**, 6 lạ (bill, meters, red_numeric là loại 1 ảnh nên lạ là đúng; 3 ảnh keno lạ vì OCR không đọc số). Ngưỡng 0.6 nhầm 1 (bill → red_numeric).
+- Lưu ý: ngưỡng đặt trên chính 12 ảnh → quá khít; khoảng trống giữa 0.65 và 0.76 hẹp; bill vs red_numeric là cặp nguy hiểm (không có chữ). pytest 56 passed, ruff + mypy sạch. Chưa nối vào `run_pipeline`.
+
+## Đã làm (đợt 11 — thêm 12 ảnh, đo lại)
+- Chủ dự án gửi 12 ảnh (không kèm chữ): keno m10 ×2, keno m9, lol m14/m12/m11, bảng đỏ chỉ số ×2 (cùng giá trị, khác khung), slot_audit nền xanh lá ×2, meters ×2 (cùng giá trị, khác ngày/góc). Lưu vào `datasets/` (nay 24 ảnh). **Đáp án do agent đọc bằng mắt, chưa khách xác nhận**: lol/keno/slot_audit để `derived` theo quy tắc đã chốt/đã xác nhận, bảng đỏ + meters để `proposed`. Giá trị có phần lẻ ≥ .5 (keno 1798.50, 6989.55; slot 9387.87, 527.86) → `out` để null hoặc ghi "tạm theo truncate" vì Q-001 chưa chốt. Các cặp cùng máy/cùng giá trị (red_numeric_002/003, meters_002/003) ghi chú "đừng đếm trùng".
+- Eval locator (24 ảnh, oracle): 4 giá trị sai, tất cả **có cờ**: lol_m14 IN (OCR **không đọc** số 2579 → `field_not_found`), lol_m11_003 IN trả `270700` (số DROP BOX) vì OCR mất số 2707 và khung chữ cao làm hai hàng dính nhau. Lỗi thứ hai là loại nguy hiểm (trả số của hàng liền kề) — trước khi sửa **không có cờ**. Đã thêm cờ `mixed_row` trong `row_anchor` (có dòng nhãn lạ cùng hàng, bên trái ô số) và tách verdict `XX_FLAGGED` / `XX_SILENT` trong `eval/run.py`; hiện 0 lỗi im lặng. Thử bù nghiêng bằng ước lượng độ dốc (deskew) — không giúp (khung OCR của chữ nghiêng quá cao), đã gỡ.
+- Leave-one-out fingerprint (24 ảnh): ngưỡng 0.7 → 15 đúng, **0 nhầm**, 9 lạ (chỉ 1 lạ hợp lý); ngưỡng 0.6 → nhầm 1 (bill → red_numeric). **Không còn ngưỡng nào tách hết**: cùng loại thấp nhất ngoài keno là 0.51 (slot_audit nền xanh vs nền khác), 0.59–0.66 (meters, red_numeric) — chồng lên khác loại cao nhất 0.65. Keno vẫn 0.22–0.61 vì OCR không đọc số; slot_audit nền xanh bị coi là lạ (0.53).
+- Kết luận: thêm dữ liệu làm lộ đúng điều lo ngại — vân tay hiện tại chỉ nhận được ~60% ảnh cùng loại ở ngưỡng an toàn; phần còn lại (≈40%) rơi vào "lạ" (an toàn nhưng tốn xác nhận). pytest 57 passed, ruff + mypy sạch.
+
+## Đã làm (đợt 12 — match ở chế độ ghi nhận)
+- `eval/build_fingerprints.py` sinh `src/specsnap/labels/fingerprints.json` (24 ảnh / 7 loại) từ OCR cache; chỉ chứa thống kê trừu tượng (tam-gram chữ, chuỗi kiểu ô, histogram cột), không có ảnh hay giá trị IN/OUT. Đã khai báo vào package-data.
+- `run.shadow_match`: chạy `match` song song sau OCR, ghi `checks[screen_match_shadow]` (`passed` = template khớp nhãn client gửi; `detail` có template/reason/score/runner-up) và log INFO. **Không ảnh hưởng** quyết định, locator hay giá trị (có test so sánh kết quả với kho rỗng).
+- Cảnh báo đo lường: kho seed chứa chính 24 ảnh dùng để thử, nên chạy lại trên các ảnh đó là **trong mẫu**, điểm bị thổi phồng; số liệu thật chỉ đến từ ảnh mới hoặc từ leave-one-out. Kho seed là chuẩn bị tạm — đến khi có bảng `screen_templates` (ADR-010) thì thay.
+- pytest 61 passed, ruff + mypy sạch.
+
 ## Việc tiếp theo / bàn giao
+- Thu log `screen_match_shadow` trên ảnh mới (ngoài 24 ảnh seed) để chốt ngưỡng; chưa cho `match` chọn locator. Bỏ chế độ oracle trong eval sau khi có số liệu.
 - Giai đoạn 2 tiếp: `table_cell` (keno cần bộ đọc số riêng trước), cắt/nắn màn hình, quality gate, nhận dạng loại màn hình để bỏ "oracle" khỏi eval.
 - ~~Lưu ảnh kiểm thử~~ — xong ở đợt 4 bên dưới. (Ghi chú: trước đó tôi nói "8 ảnh", thực tế chỉ có 7 ảnh mới trong phiên; cộng 5 ảnh có sẵn từ 2026-12-02 thành 12.)
 

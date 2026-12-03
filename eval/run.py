@@ -51,7 +51,14 @@ def main() -> None:
                 ):
                     verdict = "OK_ROUNDING_PENDING"  # số đúng, quy tắc làm tròn chưa chốt (Q-001)
                 else:
-                    verdict = "XX"
+                    flagged = {
+                        "field_not_found",
+                        "ambiguous_row",
+                        "mixed_row",
+                        "structure_mismatch",
+                    }
+                    # SILENT = sai mà không có cờ cảnh báo: loại lỗi nguy hiểm nhất
+                    verdict = "XX_FLAGGED" if flagged & set(f["reasons"]) else "XX_SILENT"
                 tally[f"{row['status']}:{verdict}"] += 1
                 print(f"{label:12s} {row['image']:28s} {fld:3s} truth={truth} got={got} {verdict}")
     print("\nTổng hợp:", dict(tally))

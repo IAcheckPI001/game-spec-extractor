@@ -101,7 +101,25 @@ def row_anchor(lines: list[TextLine], spec: dict[str, Any]) -> Located:
             reasons.append("ambiguous_row")
     score, row = scored[0]
     cell = _value_cells(row)[-1]  # ô số ngoài cùng bên phải
+    if _has_foreign_label(row, cell, anchors):
+        # Dòng chữ lạ nằm giữa cùng "hàng" với nhãn: có thể ô số thuộc hàng liền kề
+        # (OCR cho khung cao/ảnh nghiêng) — không chắc thì buộc duyệt, không im lặng.
+        reasons.append("mixed_row")
     return Located(cell, score, " ".join(t.text for t in row), reasons)
+
+
+def _has_foreign_label(row: list[TextLine], cell: TextLine, anchors: list[str]) -> bool:
+    for t in row:
+        c = compact(t.text)
+        if t is cell or NUMERIC.fullmatch(t.text.strip()) or len(c) < 4 or t.x1 > cell.x0:
+            continue
+        belongs = any(
+            partial_ratio(c, compact(a)) >= ANCHOR_MIN or partial_ratio(compact(a), c) >= ANCHOR_MIN
+            for a in anchors
+        )
+        if not belongs:
+            return True
+    return False
 
 
 # ---------- positional ----------

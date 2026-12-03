@@ -5,6 +5,8 @@ Vì vậy kết quả luôn là `needs_review` (không bao giờ tự `accepted`
 `label` có profile seed và locator của profile đã cài đặt. Còn lại rơi về bản giả.
 """
 
+import json
+import logging
 import time
 from functools import cache
 from importlib import resources
@@ -13,10 +15,14 @@ from typing import Any
 import yaml
 
 from specsnap.pipeline import ocr, screen, stub
+from specsnap.pipeline.fingerprint import Fingerprint, compute
 from specsnap.pipeline.locators import REGISTRY
+from specsnap.pipeline.match import match
 from specsnap.pipeline.normalize import normalize
 from specsnap.pipeline.stub import PipelineOutput
 from specsnap.pipeline.textlines import TextLine, main_cluster
+
+log = logging.getLogger(__name__)
 
 
 @cache
@@ -28,6 +34,32 @@ def load_profile(label: str) -> dict[str, Any] | None:
         return None
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     return data if isinstance(data, dict) else None
+
+
+@cache
+def load_fingerprint_store() -> dict[str, list[Fingerprint]]:
+    """Dấu vân tay seed (eval/build_fingerprints.py). Thiếu file → kho rỗng (`no_templates`)."""
+    path = resources.files("specsnap.labels") / "fingerprints.json"
+    if not path.is_file():
+        return {}
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    return {k: [Fingerprint.from_dict(d) for d in v] for k, v in raw.items()}
+
+
+def shadow_match(lines: list[TextLine], label_hint: str | None) -> dict[str, Any]:
+    """CHẾ ĐỘ GHI NHẬN: nhận dạng loại màn hình song song, chỉ ghi vào `checks`/log.
+
+    Không ảnh hưởng quyết định, locator hay giá trị trả về. `passed` = template khớp trùng
+    nhãn client gửi. Dùng để thu số liệu thực trước khi cho `match` chọn locator.
+    """
+    result = match(compute(lines), load_fingerprint_store())
+    agrees = result.template is not None and result.template == label_hint
+    detail = (
+        f"template={result.template} reason={result.reason} score={result.score:.2f} "
+        f"runner_up={result.runner_up}:{result.runner_up_score:.2f} hint={label_hint}"
+    )
+    log.info("screen_match_shadow %s", detail)
+    return {"check": "screen_match_shadow", "passed": agrees, "detail": detail}
 
 
 def _supported(profile: dict[str, Any]) -> bool:
@@ -103,6 +135,7 @@ def run_pipeline(image: bytes, label_hint: str | None) -> PipelineOutput:
                 "passed": True,
                 "detail": f"loại {len(dropped)} dòng chữ lẻ ngoài cụm chính",
             },
+            shadow_match(lines, label_hint),
         ],
         timings_ms={
             "ocr": round((t_ocr - t0) * 1000),

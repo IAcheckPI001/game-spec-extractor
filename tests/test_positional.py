@@ -22,6 +22,18 @@ def test_clean_numeric_thousands_and_s_prefix() -> None:
         assert n.value == Decimal(want), raw
 
 
+def test_row_anchor_mixed_row_is_flagged() -> None:
+    """Khung chữ cao làm hàng 'DROP BOX' dính hàng 'BILLS IN' (OCR mất số thật) → phải có cờ."""
+    lines = [
+        TextLine("TOTALDROP BOX", 0.9, ((50, 222), (150, 222), (150, 243), (50, 243))),
+        TextLine("270700", 0.9, ((350, 228), (400, 228), (400, 247), (350, 247))),
+        TextLine("TOTAL", 0.9, ((50, 233), (100, 233), (100, 249), (50, 249))),
+        TextLine("BILLS IN", 0.9, ((110, 235), (170, 235), (170, 253), (110, 253))),
+    ]
+    res = row_anchor(lines, {"row_anchor": ["TOTAL BILLS IN $", "TOTAL BILLS IN"]})
+    assert "mixed_row" in res.reasons
+
+
 def test_row_anchor_embedded_value() -> None:
     lines = [tl("InsertCoin:6777token(s)", 100, 100), tl("Refund Coin:Otoken(s)", 100, 130)]
     res = row_anchor(lines, {"row_anchor": ["Insert Coin"], "exclude_rows": ["Refund Coin"]})
