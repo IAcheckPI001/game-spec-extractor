@@ -1,0 +1,13 @@
+"""Interface lưu ảnh (ADR-011): hiện chỉ có bản thư mục cục bộ, sau này thay bằng S3."""
+
+from typing import Protocol
+
+
+class ObjectStore(Protocol):
+    async def put(self, key: str, data: bytes) -> None: ...
+
+    async def get(self, key: str) -> bytes: ...
+
+    async def delete(self, key: str) -> None: ...
+
+    async def exists(self, key: str) -> bool: ...

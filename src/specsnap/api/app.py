@@ -1,0 +1,106 @@
+"""Khởi tạo ứng dụng FastAPI: API + pool worker + janitor trong một tiến trình (ADR-011)."""
+
+import asyncio
+import logging
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from importlib import resources
+from typing import Any
+
+import yaml
+from fastapi import FastAPI, Request, Response
+from sqlalchemy import text
+
+from specsnap import __version__
+from specsnap.api.errors import install_error_handlers
+from specsnap.api.ratelimit import RateLimiter
+from specsnap.api.routes import admin, extractions, labels
+from specsnap.core.config import Settings
+from specsnap.db.base import utcnow
+from specsnap.db.session import create_engine, create_session_factory
+from specsnap.queue.sqlite_queue import SqliteJobQueue
+from specsnap.storage.local import LocalObjectStore
+from specsnap.worker.janitor import Janitor
+from specsnap.worker.runner import Worker
+
+log = logging.getLogger("specsnap")
+
+
+def load_label_specs() -> dict[str, dict[str, Any]]:
+    """Nạp profile nhãn seed (src/specsnap/labels/*.yaml)."""
+    specs: dict[str, dict[str, Any]] = {}
+    for entry in resources.files("specsnap.labels").iterdir():
+        if entry.name.endswith(".yaml"):
+            spec = yaml.safe_load(entry.read_text(encoding="utf-8"))
+            specs[spec["label"]] = spec
+    return specs
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        logging.basicConfig(level=settings.log_level)
+        engine = create_engine(settings)
+        sf = create_session_factory(engine)
+        store = LocalObjectStore(settings.objects_dir)
+        queue = SqliteJobQueue(sf)
+        app.state.settings = settings
+        app.state.engine = engine
+        app.state.session_factory = sf
+        app.state.store = store
+        app.state.queue = queue
+        app.state.labels = load_label_specs()
+        app.state.rate_limiter = RateLimiter()
+
+        tasks: list[asyncio.Task[None]] = []
+        workers: list[Worker] = []
+        janitor: Janitor | None = None
+        if settings.run_worker:
+            # Tiến trình trước có thể chết giữa chừng: job `processing` còn lại là mồ côi.
+            await queue.requeue_stuck(utcnow(), 0)
+            for _ in range(settings.worker_concurrency):
+                worker = Worker(settings, sf, queue, store)
+                workers.append(worker)
+                tasks.append(asyncio.create_task(worker.run()))
+        if settings.run_janitor:
+            janitor = Janitor(settings, sf, queue, store)
+            tasks.append(asyncio.create_task(janitor.run()))
+        try:
+            yield
+        finally:
+            for worker in workers:
+                worker.stop()
+            if janitor:
+                janitor.stop()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await engine.dispose()
+
+    app = FastAPI(
+        title="SpecSnap",
+        version=__version__,
+        lifespan=lifespan,
+        openapi_url="/v1/openapi.json",
+    )
+    install_error_handlers(app)
+
+    @app.middleware("http")
+    async def request_id(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        response = await call_next(request)
+        response.headers["X-Request-Id"] = request.headers.get("x-request-id") or uuid.uuid4().hex
+        return response
+
+    @app.get("/healthz", tags=["ops"])
+    async def healthz(request: Request) -> dict[str, str]:
+        async with request.app.state.session_factory() as session:
+            await session.execute(text("SELECT 1"))
+        return {"status": "ok", "version": __version__}
+
+    app.include_router(extractions.router)
+    app.include_router(labels.router)
+    app.include_router(admin.router)
+    return app

@@ -28,6 +28,10 @@ eval/reports/
 debug/
 storage-data/
 
+# Runtime data (SQLite db, local images) and backups — ADR-011
+data/
+backups/
+
 # IDE / OS
 .idea/
 .vscode/

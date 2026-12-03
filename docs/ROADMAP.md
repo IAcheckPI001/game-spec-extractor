@@ -30,16 +30,22 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [ ] Lưu 8 ảnh kiểm thử đợt đầu (keno, lol, bảng đỏ, Meters, Bill, slot audit overlay ×2) + đáp án vào `datasets/` làm bộ kiểm thử loại màn hình (ghi rõ ảnh nào có/không có chữ nhãn)
 
 ### Giai đoạn 1 — Khung dịch vụ (tuần 2)
-- [ ] `pyproject.toml`, ruff, mypy, pytest, pre-commit; `.env.example`
-- [ ] `docker-compose.yml`: một dịch vụ `specsnap` + volume `data/` (không postgres/redis/minio — [ADR-011](DECISIONS.md))
-- [ ] Models + Alembic migration trên SQLite (WAL) theo [ARCHITECTURE.md §4](ARCHITECTURE.md#4-mô-hình-dữ-liệu-sqlite)
-- [ ] API key: tạo/thu hồi/xác thực (HMAC), scopes, rate limit
-- [ ] `POST/GET /v1/extractions`, list, cancel với pipeline stub; idempotency
-- [ ] Hàng chờ bền trong bảng `extraction_jobs` (claim nguyên tử) + worker asyncio/`ProcessPoolExecutor`: retry, timeout, trạng thái job; webhook có chữ ký; interface `JobQueue`
-- [ ] Lưu ảnh qua `ObjectStore` (thư mục cục bộ); janitor xóa ảnh theo retention
-- [ ] Janitor dọn dữ liệu theo [ADR-011](DECISIONS.md) (job treo, idempotency, `text_lines` cũ, gọn mẫu/phiên bản template, gộp usage) + `integrity_check`/`VACUUM` + sao lưu hằng ngày
-- [ ] Rate limit trong bộ nhớ; idempotency `UNIQUE` trong SQLite
-- [ ] Test tích hợp end-to-end với pipeline stub
+- [x] `pyproject.toml`, ruff, mypy (strict), pytest; `env.example` (đặt tên không dấu chấm đầu vì công cụ agent chặn ghi `.env*`; đổi thành `.env.example` khi tiện)
+- [ ] pre-commit
+- [ ] `docker-compose.yml` + `Dockerfile`: một dịch vụ `specsnap` + volume `data/` (không postgres/redis/minio — [ADR-011](DECISIONS.md)) — **đã viết, chưa chạy thử** (máy dev không có Docker)
+- [x] Models + Alembic migration `0001` trên SQLite (WAL) theo [ARCHITECTURE.md §4](ARCHITECTURE.md#4-mô-hình-dữ-liệu-sqlite); đã kiểm `upgrade`/`check`/`downgrade`
+- [x] API key: tạo/thu hồi/xác thực (HMAC), scopes, rate limit; CLI `python -m specsnap.cli create-key`
+- [x] `POST/GET /v1/extractions`, list, cancel, review (chỉ lưu; chưa học) với pipeline stub; idempotency; `GET /v1/labels`
+- [x] Hàng chờ bền trong bảng `extraction_jobs` (claim nguyên tử) + worker asyncio (pipeline chạy `asyncio.to_thread`): retry, timeout, trạng thái job; interface `JobQueue`
+- [ ] Worker dùng `ProcessPoolExecutor` (khi có pipeline thật, Giai đoạn 2)
+- [ ] Webhook có chữ ký + retry
+- [ ] `GET /v1/extractions/{id}/artifacts/{name}` (cần cơ chế URL tải cho `ObjectStore` cục bộ)
+- [ ] `image_url` (kèm chống SSRF)
+- [x] Lưu ảnh qua `ObjectStore` (thư mục cục bộ); janitor xóa ảnh theo retention
+- [x] Janitor: job treo, idempotency hết hạn, dữ liệu debug cũ, `integrity_check`/`VACUUM`, sao lưu hằng ngày ([ADR-011](DECISIONS.md))
+- [ ] Janitor: gọn mẫu/phiên bản template, gộp usage (Giai đoạn 2b, khi có dữ liệu)
+- [x] Rate limit trong bộ nhớ; idempotency `UNIQUE` trong SQLite
+- [x] Test: 28 test (API, hàng chờ/worker, janitor, storage, bảo mật) với pipeline stub
 
 ### Giai đoạn 2 — Pipeline chung v1 (tuần 3–4)
 - [ ] Loader + JSON Schema cho profile nhãn; đồng bộ YAML → DB

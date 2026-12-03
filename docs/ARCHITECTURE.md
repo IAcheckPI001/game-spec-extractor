@@ -188,6 +188,9 @@ Từ [ADR-010](DECISIONS.md), mỗi profile nhãn được nạp thành một **
 | org_id, api_key_id | FK | |
 | label, label_version | | `label` nullable (client không bắt buộc gửi, ADR-010) |
 | template_id, template_version | FK, null | Template đã dùng; null với màn hình lạ |
+| next_attempt_at | timestamptz, null | Hàng chờ: chưa nhận trước thời điểm này (backoff retry) |
+| request_fingerprint | text, null | sha256(ảnh + label + machine_id) để phát hiện `idempotency_conflict` |
+| content_type | text | Định dạng ảnh phát hiện bằng magic bytes |
 | revision | int | Tăng khi xử lý lại sau khi học |
 | confirmation_required, confirmation_reason | bool, enum | Xem [API.md](API.md#extraction) |
 | status | enum | `queued/processing/completed/failed/canceled` |
@@ -213,6 +216,7 @@ Từ [ADR-010](DECISIONS.md), mỗi profile nhãn được nạp thành một **
 | candidates | jsonb | Mọi ứng viên OCR (debug, không trả qua API public) |
 | timings_ms | jsonb | Thời gian từng bước |
 | artifacts | jsonb | Object key của ảnh nắn, ảnh crop |
+| final | jsonb, null | Giá trị cuối khách nên dùng `{in, out, source: "auto"\|"human"}`; điền khi `accepted` hoặc sau review |
 
 ### `reviews`
 | Cột | Kiểu | Ghi chú |

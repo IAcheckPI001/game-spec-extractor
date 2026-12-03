@@ -10,6 +10,8 @@
 - Khung ghi nhận tiến độ cho AI agent: `AGENTS.md`, `CLAUDE.md`, `docs/progress/`.
 - Thiết kế (ADR-010): nhận dạng loại màn hình từ ảnh, template tự học từ xác nhận/sửa số của người dùng (`learning` → `auto` → `relearning`), locator `positional`, endpoint review hỗ trợ `confirmed`, trường `screen`/`revision`/`learning` trong API, webhook `extraction.reprocessed`, endpoint admin `/v1/admin/templates`.
 
+- Giai đoạn 1: khung dịch vụ chạy được với pipeline giả (luôn `needs_review`): `POST/GET/list/cancel/review /v1/extractions`, `GET /v1/labels`, admin API key, CLI `create-key`, hàng chờ bền trong SQLite, worker (retry/timeout), janitor (dọn dữ liệu, sao lưu), migration Alembic `0001`, `Dockerfile`/`docker-compose.yml` (chưa chạy thử).
+
 ### Changed
 - Thiết kế lưu trữ (ADR-011): dùng SQLite (WAL) + thư mục ảnh cục bộ, hàng chờ trong bảng job; hoãn Redis, PostgreSQL, MinIO. Thêm chính sách dọn dữ liệu và sao lưu định kỳ.
 - Thiết kế API: `label` trong `POST /v1/extractions` chuyển từ **bắt buộc** sang **tùy chọn** (ADR-010). `unknown_label` / `label_mismatch` chỉ xảy ra khi client có gửi `label`.

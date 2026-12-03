@@ -1,0 +1,50 @@
+"""Chuyển ORM → object `Extraction` theo docs/API.md §6."""
+
+from datetime import datetime
+from typing import Any
+
+from specsnap.db.models import ExtractionJob, ExtractionResult, Review
+
+
+def iso(dt: datetime | None) -> str | None:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ") if dt else None
+
+
+def serialize_job(
+    job: ExtractionJob, result: ExtractionResult | None, review: Review | None
+) -> dict[str, Any]:
+    return {
+        "id": job.id,
+        "object": "extraction",
+        "status": job.status,
+        "decision": job.decision,
+        "label": job.label,
+        "revision": job.revision,
+        "screen": {
+            "template_id": job.template_id,
+            "template_version": job.template_version,
+            "template_status": None,  # Giai đoạn 2b
+            "match_score": None,
+            "confirmation_required": job.confirmation_required,
+            "confirmation_reason": job.confirmation_reason,
+        },
+        "machine_id": job.machine_id,
+        "metadata": job.job_metadata,
+        "result": result.final if result else None,
+        "fields": result.fields if result else {},
+        "quality": result.quality if result else {},
+        "checks": result.checks if result else [],
+        "reject_reasons": result.reject_reasons if result else [],
+        "review": {
+            "status": "done"
+            if review
+            else ("pending" if job.confirmation_required else "not_required"),
+            "values": review.values if review else None,
+            "reviewer": review.reviewer if review else None,
+            "reviewed_at": iso(review.created_at) if review else None,
+        },
+        "error": job.error,
+        "created_at": iso(job.created_at),
+        "completed_at": iso(job.completed_at),
+        "artifacts_expire_at": iso(job.expires_at),
+    }

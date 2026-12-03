@@ -53,7 +53,19 @@ Nếu code và tài liệu mâu thuẫn: **dừng lại, báo cho người dùng
 
 ## 6. Trạng thái kỹ thuật hiện tại (quan trọng)
 
-Repo đang ở **Giai đoạn 0–1**: chưa có code thực thi, chưa có `pyproject.toml`, chưa có cấu hình lint/test/CI, chưa có `docker-compose.yml`. `src/specsnap/` hiện chỉ chứa `labels/*.yaml`; `tests/` và `eval/` chỉ có `.gitkeep`. **Đừng giả định lệnh `pytest`/`ruff`/`mypy` đã chạy được** — kiểm tra sự tồn tại của file cấu hình trước khi đoán lệnh. Việc tạo khung dịch vụ (`pyproject.toml`, tooling, `.env.example`) là việc tiếp theo trong `STATUS.md` → [ROADMAP §3](docs/ROADMAP.md#giai-đoạn-1--khung-dịch-vụ-tuần-2).
+Repo đang ở **Giai đoạn 1** (khung dịch vụ đã dựng): có `pyproject.toml`, ruff, mypy `--strict`, pytest, Alembic (SQLite), API + hàng chờ + worker + janitor chạy với **pipeline GIẢ** (`src/specsnap/pipeline/stub.py`, luôn trả `needs_review`). Chưa có pipeline thật (OCR, locator, nhận dạng loại màn hình, vòng học — Giai đoạn 2/2b), chưa có CI, `docker-compose.yml`/`Dockerfile` đã viết nhưng chưa chạy thử. Không có Docker/uv trên máy dev chính; dùng venv:
+
+```
+python -m venv .venv && .venv/Scripts/python.exe -m pip install -e ".[dev]"
+.venv/Scripts/python.exe -m pytest -q
+.venv/Scripts/ruff.exe check . && .venv/Scripts/ruff.exe format --check .
+.venv/Scripts/mypy.exe
+.venv/Scripts/alembic.exe upgrade head            # tạo data/specsnap.db
+.venv/Scripts/python.exe -m specsnap.cli create-key --name <tên> --env test
+.venv/Scripts/python.exe -m uvicorn specsnap.main:app
+```
+
+Lưu ý: không chạy `ruff format` lên file `.md` (đã loại trừ trong `pyproject.toml`; từng làm hỏng khối code trong tài liệu). Tiến độ Giai đoạn 1: [ROADMAP §3](docs/ROADMAP.md#giai-đoạn-1--khung-dịch-vụ-tuần-2).
 
 ## 7. Quy ước kỹ thuật
 

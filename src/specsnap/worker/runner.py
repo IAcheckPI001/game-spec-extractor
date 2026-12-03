@@ -1,0 +1,132 @@
+"""Worker: nhận job từ hàng chờ, chạy pipeline, lưu kết quả; retry + timeout (ARCHITECTURE §2)."""
+
+import asyncio
+import contextlib
+import logging
+from datetime import datetime, timedelta
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from specsnap.core.config import Settings
+from specsnap.db.base import utcnow
+from specsnap.db.models import ExtractionJob, ExtractionResult, UsageEvent
+from specsnap.pipeline.stub import PipelineOutput, run_pipeline
+from specsnap.queue.base import JobQueue
+from specsnap.storage.base import ObjectStore
+
+log = logging.getLogger("specsnap.worker")
+
+# Thời hạn lưu ảnh theo decision (ARCHITECTURE §5)
+RETENTION = {
+    "accepted": timedelta(days=7),
+    "needs_review": timedelta(days=30),
+    "rejected": timedelta(days=3),
+    "failed": timedelta(days=7),
+}
+
+
+class Worker:
+    def __init__(
+        self,
+        settings: Settings,
+        session_factory: async_sessionmaker[AsyncSession],
+        queue: JobQueue,
+        store: ObjectStore,
+    ) -> None:
+        self.settings = settings
+        self._sf = session_factory
+        self._queue = queue
+        self._store = store
+        self._stop = asyncio.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    async def run(self) -> None:
+        """Vòng lặp một worker; chạy `worker_concurrency` bản song song."""
+        while not self._stop.is_set():
+            try:
+                job_id = await self._queue.claim(utcnow())
+            except Exception:  # noqa: BLE001 — lỗi DB tạm thời không được làm chết worker
+                log.exception("claim job lỗi")
+                job_id = None
+            if job_id is None:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._stop.wait(), timeout=self.settings.worker_poll_s)
+                continue
+            await self.process(job_id)
+
+    async def process(self, job_id: str) -> None:
+        started = utcnow()
+        async with self._sf() as session:
+            job = await session.get(ExtractionJob, job_id)
+            if job is None or job.original_object_key is None:
+                await self._fail(job_id, "image_missing", "Ảnh gốc không còn", final=True)
+                return
+            key, label = job.original_object_key, job.label
+        try:
+            image = await self._store.get(key)
+            output = await asyncio.wait_for(
+                asyncio.to_thread(run_pipeline, image, label),
+                timeout=self.settings.job_timeout_s,
+            )
+        except Exception as exc:  # noqa: BLE001 — mọi lỗi pipeline đều phải được ghi nhận
+            log.warning("job %s lỗi: %r", job_id, exc)
+            await self._fail(job_id, type(exc).__name__, str(exc) or "lỗi không rõ")
+            return
+        await self._complete(job_id, output, started)
+
+    async def _complete(self, job_id: str, out: PipelineOutput, started: datetime) -> None:
+        now = utcnow()
+        async with self._sf() as session, session.begin():
+            job = await session.get(ExtractionJob, job_id)
+            if job is None:
+                return
+            job.status = "completed"
+            job.decision = out.decision
+            job.confirmation_required = out.confirmation_required
+            job.confirmation_reason = out.confirmation_reason
+            job.completed_at = now
+            job.error = None
+            job.expires_at = now + RETENTION[out.decision]
+            session.add(
+                ExtractionResult(
+                    job_id=job_id,
+                    fields=out.fields,
+                    checks=out.checks,
+                    quality=out.quality,
+                    reject_reasons=out.reject_reasons,
+                    candidates=out.candidates,
+                    timings_ms=out.timings_ms,
+                    final=out.final,
+                )
+            )
+            session.add(
+                UsageEvent(
+                    org_id=job.org_id,
+                    api_key_id=job.api_key_id,
+                    job_id=job_id,
+                    label=job.label,
+                    decision=out.decision,
+                    duration_ms=int((now - started).total_seconds() * 1000),
+                )
+            )
+
+    async def _fail(self, job_id: str, code: str, message: str, *, final: bool = False) -> None:
+        """Còn lượt retry → xếp lại sau backoff; hết lượt → `failed`."""
+        now = utcnow()
+        async with self._sf() as session, session.begin():
+            job = await session.get(ExtractionJob, job_id)
+            if job is None:
+                return
+            backoff = self.settings.retry_backoff_s
+            if not final and job.attempts < self.settings.max_attempts:
+                delay = backoff[min(job.attempts - 1, len(backoff) - 1)]
+                job.status = "queued"
+                job.next_attempt_at = now + timedelta(seconds=delay)
+                job.error = {"code": code, "message": message}
+            else:
+                job.status = "failed"
+                job.completed_at = now
+                job.expires_at = now + RETENTION["failed"]
+                job.error = {"code": code, "message": message}

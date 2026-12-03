@@ -18,6 +18,18 @@
 - Sửa [ARCHITECTURE.md](../../ARCHITECTURE.md) (sơ đồ, thành phần, công nghệ, kiểu dữ liệu SQLite, mục dọn dữ liệu, biến môi trường, triển khai), [ROADMAP.md](../../ROADMAP.md) (Giai đoạn 1, rủi ro), [AGENTS.md](../../../AGENTS.md) mục 7, [STATUS.md](../STATUS.md), [CHANGELOG.md](../../../CHANGELOG.md).
 - Giả định: chủ dự án đã chọn hướng A (SQLite) khi hỏi về dọn dữ liệu và hoãn Redis; chưa nói rõ "đồng ý ADR-011" bằng lời.
 
+## Đã làm (đợt 3 — Giai đoạn 1: khung dịch vụ)
+- Code: `pyproject.toml`, `src/specsnap/{core,db,storage,queue,pipeline/stub,worker,api}`, `cli.py`, `main.py`, Alembic `migrations/versions/0001_initial_schema.py`, `Dockerfile`, `docker-compose.yml`, `env.example`, 28 test trong `tests/`.
+- Hàng chờ bền trong bảng `extraction_jobs` (claim nguyên tử bằng `UPDATE ... RETURNING`), worker retry/timeout, janitor (job treo, ảnh hết hạn, idempotency hết hạn, dữ liệu debug cũ, sao lưu, `integrity_check`/`VACUUM`).
+- Sửa [ROADMAP.md](../../ROADMAP.md) (tick Giai đoạn 1 theo đúng thực tế), [AGENTS.md](../../../AGENTS.md) mục 6, [ARCHITECTURE.md](../../ARCHITECTURE.md) (cột mới ở job/result), [STATUS.md](../STATUS.md), [CHANGELOG.md](../../../CHANGELOG.md), `.gitignore` (thêm `data/`, `backups/`).
+
+## Kiểm chứng (đợt 3)
+- `pytest`: 28 passed. `ruff check` + `ruff format --check`: sạch. `mypy --strict` trên `src`: không lỗi.
+- Alembic: `upgrade head` → `check` (không lệch với model) → `downgrade base` → `upgrade head` đều thành công trên SQLite trống.
+- Chạy thật: `alembic upgrade head`, `cli create-key`, `uvicorn`, `curl` upload ảnh với `wait=5` → `completed`/`needs_review`; gọi không auth → 401. Tìm thấy và sửa lỗi in tiếng Việt trên console Windows (cp1252) ở CLI.
+- **CHƯA kiểm chứng**: `Dockerfile`/`docker-compose.yml` (máy dev không có Docker); chạy nhiều worker/tiến trình thật; hiệu năng ghi đồng thời SQLite; webhook (chưa làm); pipeline thật (chỉ có bản giả).
+- Sự cố đã xử lý: `ruff format .` làm đổi khối code Python trong `docs/PIPELINE.md` → đã khôi phục và loại `*.md` khỏi ruff.
+
 ## Quyết định / phát hiện
 - [ADR-010](../../DECISIONS.md): đầu vào chỉ ảnh; template (seed `keno`/`lol` + tự học); vòng đời `learning`→`auto`→`relearning` với `n=k=5` mặc định và lấy mẫu kiểm tra 5–10%; Vision LLM chỉ đề xuất ở màn hình lạ và phân tích lý do sai, không thay số khách; học chỉ khi số khớp ô OCR đọc được; hồi quy không dùng LLM; kho template dùng chung.
 - Kết quả trích từ ảnh đợt đầu (đề xuất, chưa khách xác nhận trừ ghi chú): keno máy 8 → IN 6980 / OUT 4684; lol máy 11 → IN 3157 / OUT 2106 (210679 cent, truncate); bảng đỏ → `Insert Coin` 6837 / `Refund Credits` 5620 (đề xuất); Meters → `Total In` 8870 / `Total Out` 16960.99 (làm tròn chưa rõ); Bill → mơ hồ (`Coin in` 4602 / `ACO` 4378 hoặc `A` 15802 / `B` 15578); slot audit overlay không nhãn → (2250, 824) và (13160, 7323) do người dùng xác nhận.
