@@ -1,0 +1,329 @@
+# Kiến trúc hệ thống
+
+> Cập nhật lần cuối: 2026-12-03 · Trạng thái: **Thiết kế** (chưa có code)
+> Liên quan: [API.md](API.md) · [PIPELINE.md](PIPELINE.md) · [LABELS.md](LABELS.md) · [DECISIONS.md](DECISIONS.md)
+>
+> **Lưu trữ theo [ADR-011](DECISIONS.md):** SQLite (file `.db`, WAL) + thư mục ảnh cục bộ; **hoãn Redis, PostgreSQL, MinIO**. Hàng chờ là bảng `extraction_jobs` (bền), worker chạy trong cùng ứng dụng. Chuyển sang PostgreSQL/Redis/S3 khi cần nhiều máy hoặc tải cao (điều kiện ở ADR-011). Các sơ đồ dưới đây: cột `postgres` = SQLite; `redis`/`enqueue`/`pop` = `INSERT status='queued'` và worker claim nguyên tử.
+
+## 1. Tổng quan
+
+```
+ Web khách hàng (hàng chờ upload của khách)
+        │  HTTPS · Authorization: Bearer sk-live-...
+        ▼
+ ┌──────────────────────── specsnap-api (FastAPI) ────────────────────────┐
+ │ Auth API key → Rate limit → Validate → Idempotency                      │
+ │ POST /v1/extractions: lưu ảnh → INSERT job (queued) → enqueue job_id    │
+ │                       → 202 {id, status: "queued"}                      │
+ │ GET  /v1/extractions/{id}: đọc job + kết quả từ DB                      │
+ └───────────────┬────────────────────────────────────────────────────────┘
+                 │ Bảng extraction_jobs (hàng chờ bền, SQLite)
+                 ▼
+ ┌─────────────────────── specsnap-worker (N bản) ────────────────────────┐
+ │ Lấy job → tải ảnh → pipeline (PIPELINE.md) → lưu kết quả + ảnh crop     │
+ │ → cập nhật job (completed/failed) → gửi webhook (nếu có)               │
+ └───────────────┬────────────────────────────────────────────────────────┘
+                 ▼
+ SQLite (data/specsnap.db, WAL) ── metadata, job, kết quả, API key, profile nhãn, template, mẫu, review, usage
+ Thư mục ảnh (data/objects/, qua ObjectStore; S3 sau) ── ảnh gốc, ảnh màn hình đã nắn, ảnh crop IN/OUT
+ janitor (tác vụ nền trong ứng dụng) ── dọn ảnh và dữ liệu cũ theo chính sách lưu trữ (ADR-011)
+```
+
+### Thành phần
+
+| Service | Vai trò | Scale |
+|---|---|---|
+| `api` | Nhận request, xác thực, tạo job, trả kết quả | Ngang, stateless |
+| `worker` | Chạy pipeline trích xuất (CPU nặng, trong `ProcessPoolExecutor`; GPU tùy chọn cho OCR) | Pool trong ứng dụng; tách tiến trình phải cùng máy/volume |
+| `webhook-sender` | Gửi callback có chữ ký, retry (chạy trong worker ở v1) | — |
+| `janitor` | Dọn ảnh, dữ liệu cũ, job treo quá timeout, sao lưu | 1 tác vụ nền |
+| SQLite | Dữ liệu bền vững + hàng chờ job | 1 file, 1 máy |
+| Rate limit | Bộ đếm trong bộ nhớ theo tiến trình | — |
+| Thư mục ảnh | Lưu ảnh (`ObjectStore` cục bộ) | Volume bền vững |
+
+*(Hoãn: `postgres`, `redis`, `minio`/S3 — xem [ADR-011](DECISIONS.md).)*
+
+## 2. Vòng đời một request
+
+```
+Web KH          api                 storage     postgres        redis      worker
+  │ POST ─────────►│                    │           │              │          │
+  │                │ verify key, limits │           │              │          │
+  │                │ check Idempotency-Key ────────►│              │          │
+  │                │ put original ─────►│           │              │          │
+  │                │ INSERT job(queued) ───────────►│              │          │
+  │                │ enqueue(job_id) ──────────────────────────────►│          │
+  │◄── 202 {id} ───│                    │           │              │          │
+  │                                     │           │              │◄─ pop ───│
+  │                                     │◄────────── get original ─────────────│
+  │                                     │           │◄─ status=processing ────│
+  │                                     │  pipeline (PIPELINE.md)              │
+  │                                     │◄────────── put crops ────────────────│
+  │                                     │           │◄─ result, completed ────│
+  │◄──────────────── webhook (HMAC) ──────────────────────────────────────────│
+  │ GET /v1/extractions/{id} (hoặc polling) ──► api ──► postgres               │
+```
+
+### Trạng thái job (`status`) — trạng thái **xử lý kỹ thuật**
+
+```
+queued ──► processing ──► completed
+   │            │
+   │            └──► (lỗi hệ thống, còn lượt retry) ──► queued
+   │            └──► (hết retry) ──► failed
+   └──► canceled (khách hủy khi còn queued)
+```
+
+- `attempts` tối đa: 3, backoff 10s / 60s. Timeout mỗi lần: 60s.
+- Job ở `processing` quá 5 phút (worker chết) → janitor đưa lại `queued`.
+
+### Quyết định (`decision`) — kết quả **nghiệp vụ**, chỉ có khi `status = completed`
+
+| decision | Nghĩa | `result` trả khách |
+|---|---|---|
+| `accepted` | Cả IN và OUT đạt ngưỡng tin cậy, mọi kiểm chứng qua | Có giá trị, `source: "auto"` |
+| `needs_review` | Đọc được nhưng có trường chưa chắc | `null` cho đến khi có review |
+| `rejected` | Ảnh không dùng được / sai màn hình / sai nhãn | `null`, kèm `reject_reasons` |
+
+Sau khi review: `review.status = done`, `result` được điền với `source: "human"`. `decision` gốc giữ nguyên để thống kê.
+
+> Ảnh xấu là `completed + rejected`, **không phải** `failed`. `failed` chỉ dành cho lỗi hệ thống.
+
+## 3. Công nghệ
+
+| Lớp | Lựa chọn | Ghi chú |
+|---|---|---|
+| Ngôn ngữ | Python 3.12 | |
+| API | FastAPI, Pydantic v2, Uvicorn | OpenAPI tự sinh tại `/v1/openapi.json` |
+| Queue | Bảng `extraction_jobs` trong SQLite + asyncio worker | Bền qua restart; interface `JobQueue` để sau đổi sang Redis + Arq |
+| DB | SQLite (WAL), SQLAlchemy 2 (async, `aiosqlite`), Alembic | Đổi PostgreSQL = đổi chuỗi kết nối (ADR-011) |
+| Object storage | Thư mục cục bộ `data/objects/` | Qua interface `ObjectStore`; S3-compatible khi cần |
+| Xử lý ảnh | OpenCV, NumPy, Pillow (+ pillow-heif) | |
+| OCR | PaddleOCR (nguồn A), Vision LLM qua interface `OcrEngine` (nguồn B) | Xem [PIPELINE.md](PIPELINE.md#bước-6--ocr-đa-nguồn) |
+| Cấu hình | pydantic-settings, biến môi trường `SPECSNAP_*` | |
+| Quan sát | structlog (JSON), Prometheus metrics, Sentry | |
+| Đóng gói | Docker, docker-compose (dev/pilot) | |
+
+## 4. Mô hình dữ liệu (SQLite)
+
+ID dùng ULID có tiền tố kiểu OpenAI: `org_`, `key_`, `ext_`, `rev_`, `tpl_`, `smp_`.
+
+> Ký hiệu kiểu trong các bảng dưới là kiểu **logic**. Trên SQLite ([ADR-011](DECISIONS.md)): `jsonb` → JSON lưu dạng TEXT; `enum` → TEXT + `CHECK`; `text[]` → JSON; `timestamptz` → TEXT ISO 8601 UTC; `vector` → BLOB (tùy chọn). Mọi ghi vào template dùng `BEGIN IMMEDIATE` (một writer, tuần tự).
+
+### `organizations`
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| id | text PK | `org_...` |
+| name | text | |
+| settings | jsonb | retention, cho phép LLM ngoài, webhook mặc định, quota |
+| created_at | timestamptz | |
+
+### `api_keys`
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| id | text PK | `key_...` |
+| org_id | FK | |
+| name | text | Tên gợi nhớ |
+| prefix | text, unique | 12 ký tự đầu, VD `sk-live-AbCd` — hiển thị/tra cứu |
+| hash | text | HMAC-SHA256(key, `SPECSNAP_KEY_PEPPER`) |
+| env | enum `live`/`test` | |
+| scopes | text[] | `extractions:write`, `extractions:read`, `reviews:write`, `admin` |
+| rate_limit_rpm | int | |
+| status | enum `active`/`revoked` | |
+| last_used_at, created_at, revoked_at | timestamptz | |
+
+### `label_profiles`
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| label | text | VD `keno` |
+| version | int | PK (label, version) |
+| status | enum `draft`/`active`/`disabled` | Chỉ 1 version `active` / label |
+| spec | jsonb | Nội dung YAML đã parse + validate |
+| created_at | timestamptz | |
+
+Nguồn gốc: file YAML trong `src/specsnap/labels/` → đồng bộ vào DB khi deploy. Job lưu `label_version` đã dùng để kết quả luôn tái lập được.
+
+Từ [ADR-010](DECISIONS.md), mỗi profile nhãn được nạp thành một **template khởi tạo (seed)** trong `screen_templates` (xem dưới). `label_profiles` giữ vai trò nguồn của các seed viết tay.
+
+### `screen_templates` ([ADR-010](DECISIONS.md))
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| id | text PK | `tpl_...` |
+| name | text, null | Tên gợi nhớ (VD `keno`; null với loại do hệ thống tự học) |
+| origin | enum `seed`/`learned` | `seed`: từ YAML viết tay |
+| org_id | FK, null | null = dùng chung mọi org; cột có sẵn để tách sau ([Q-008](OPEN_QUESTIONS.md)) |
+| status | enum `learning`/`auto`/`relearning`/`disabled` | Vòng đời theo ADR-010 |
+| fingerprint | jsonb | Chữ neo/tiêu đề, màu chủ đạo, tỉ lệ khung, chữ ký cấu trúc, hình học tương đối |
+| embedding | blob, null | Tùy chọn cho so khớp loại màn hình (tính độ tương đồng trong ứng dụng; không dùng pgvector) |
+| settings | jsonb | `n`, `k`, `audit_rate`, `match_accept` (mặc định `n=5, k=5, audit_rate=0.05–0.10`) |
+| recent_outcomes | jsonb | Cửa sổ `n` kết quả gần nhất (`confirmed`/`corrected`) để tính chuyển `auto` |
+| created_at, updated_at | timestamptz | |
+
+### `template_versions`
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| template_id | FK | PK (template_id, version) |
+| version | int | Tăng mỗi lần học/sửa; job lưu `template_version` đã dùng |
+| spec | jsonb | `fields.in`/`fields.out` (FieldSpec như [LABELS.md](LABELS.md#fieldspec), gồm `positional`), `unit`, `rounding` (có thể `unknown`) + bằng chứng làm tròn |
+| change_reason | text | Lý do AI/hệ thống đưa ra khi sửa |
+| regression | jsonb | Kết quả hồi quy trên các mẫu `confirmed` (số mẫu, pass/fail) |
+| created_at | timestamptz | |
+
+### `template_samples`
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| id | text PK | `smp_...` |
+| template_id | FK, null | null nếu chưa gán template |
+| job_id | FK | Ảnh nguồn (có thể đã hết hạn lưu, giữ `text_lines` đã trích) |
+| status | enum | `confirmed` / `corrected` / `unlocalized` / `ambiguous` / `conflict` |
+| truth | jsonb | `{in, out}` do người dùng xác nhận/gửi — **chỉ dùng để học và làm eval** |
+| located | jsonb | Ô khớp trên ảnh (bbox, raw, quy đổi đã dùng) |
+| text_lines | jsonb | Kết quả OCR toàn màn hình (đủ để chạy hồi quy mà không cần ảnh gốc) |
+| created_at | timestamptz | |
+
+### `extraction_jobs`
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| id | text PK | `ext_...` |
+| org_id, api_key_id | FK | |
+| label, label_version | | `label` nullable (client không bắt buộc gửi, ADR-010) |
+| template_id, template_version | FK, null | Template đã dùng; null với màn hình lạ |
+| revision | int | Tăng khi xử lý lại sau khi học |
+| confirmation_required, confirmation_reason | bool, enum | Xem [API.md](API.md#extraction) |
+| status | enum | `queued/processing/completed/failed/canceled` |
+| decision | enum, null | `accepted/needs_review/rejected` |
+| attempts | int | |
+| idempotency_key | text, null | unique (api_key_id, idempotency_key), hết hạn 24h |
+| image_sha256 | text | Phát hiện upload trùng |
+| original_object_key | text, null | null sau khi ảnh bị xóa theo retention |
+| machine_id | text, null | Chỉ khi khách gửi; không đọc từ ảnh |
+| metadata | jsonb | Dữ liệu tự do của khách, trả lại nguyên vẹn |
+| webhook_url | text, null | |
+| error | jsonb, null | Khi `failed` |
+| created_at, started_at, completed_at, expires_at | timestamptz | `expires_at`: hạn xóa ảnh gốc |
+
+### `extraction_results`
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| job_id | PK, FK | |
+| fields | jsonb | `{in: {...}, out: {...}}` — xem schema `Field` trong [API.md](API.md#field) |
+| checks | jsonb | Danh sách kiểm chứng |
+| quality | jsonb | Điểm chất lượng ảnh |
+| reject_reasons | text[] | |
+| candidates | jsonb | Mọi ứng viên OCR (debug, không trả qua API public) |
+| timings_ms | jsonb | Thời gian từng bước |
+| artifacts | jsonb | Object key của ảnh nắn, ảnh crop |
+
+### `reviews`
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| id | text PK | `rev_...` |
+| job_id | FK | |
+| kind | enum `confirm`/`correct` | Xác nhận đúng hay sửa số ([API.md §5.5](API.md#55-post-v1extractionsidreview--xác-nhận-hoặc-sửa-giá-trị)) |
+| values | jsonb | `{in: 6980, out: 4684}` |
+| learning_outcome | enum, null | `reinforced`/`learned`/`unlocalized`/`conflict` |
+| reviewer | text | Do khách gửi |
+| note | text | |
+| created_at | timestamptz | |
+
+### `usage_events`
+Một dòng / job hoàn thành: org, key, label, decision, có gọi LLM không, số token LLM, thời gian xử lý → phục vụ thống kê & tính phí.
+
+## 5. Lưu trữ ảnh & thời hạn
+
+### Mục đích lưu
+1. **Chuyển ảnh từ API sang worker** (bắt buộc) — không đưa ảnh vào hàng chờ (hàng chờ chỉ giữ `job_id`); worker chết vẫn retry được.
+2. **Người duyệt xem lại** khi `needs_review`.
+3. **Đối soát / khiếu nại** — bằng chứng cho từng giá trị.
+4. **Bộ dữ liệu cải thiện độ chính xác** — chỉ khi khách đồng ý ([Q-004](OPEN_QUESTIONS.md)).
+
+### Object key
+```
+orgs/{org_id}/extractions/{job_id}/original.{ext}
+orgs/{org_id}/extractions/{job_id}/screen.png        # màn hình đã cắt & nắn
+orgs/{org_id}/extractions/{job_id}/crop_in.png
+orgs/{org_id}/extractions/{job_id}/crop_out.png
+datasets/{label}/...                                  # bucket riêng, chỉ khi khách đồng ý
+```
+
+### Chính sách mặc định (ghi đè được qua `organizations.settings.retention`)
+
+| Trạng thái | Ảnh gốc + screen | Ảnh crop IN/OUT | Kết quả JSON |
+|---|---|---|---|
+| `accepted` | 7 ngày | 30 ngày | Lâu dài |
+| `needs_review` | Đến khi review xong + 30 ngày | như ảnh gốc | Lâu dài |
+| `rejected` | 3 ngày | 3 ngày | Lâu dài |
+| `failed` | Hết retry + 7 ngày | — | Lâu dài |
+
+Thực thi: `expires_at` trên job + janitor chạy mỗi giờ (+ lifecycle rule S3 làm lưới an toàn 90 ngày).
+
+Phương án thay thế: `retention.mode = "ephemeral"` (xóa ngay khi job kết thúc) hoặc khách gửi `image_url` thay vì file.
+
+### Dọn dữ liệu & sao lưu định kỳ ([ADR-011](DECISIONS.md))
+
+Ngoài việc xóa ảnh, janitor làm sạch cả database (mặc định, cấu hình được):
+
+| Việc | Tần suất | Quy tắc |
+|---|---|---|
+| Đưa job treo về hàng chờ | Mỗi phút | `processing` quá 5 phút → `queued` |
+| Xóa khóa idempotency hết hạn | Mỗi giờ | Quá 24 giờ |
+| Xóa `candidates`, `timings_ms`, `text_lines` của job cũ | Hằng ngày | Sau 90 ngày; giữ `fields`, `decision`, `result` |
+| Gọn `template_samples` | Hằng tuần | Mỗi template giữ ~50 mẫu `confirmed` gần nhất + mọi mẫu `corrected`/`conflict` + mẫu đại diện cho mỗi quy tắc; xóa `unlocalized` cũ sau 90 ngày. **Không xóa mẫu cần cho hồi quy** (PIPELINE Bước 10) |
+| Gọn `template_versions` | Hằng tuần | Giữ bản đang dùng + ~10 bản gần nhất |
+| Gộp `usage_events` | Hằng tháng | Gộp theo ngày rồi xóa dòng chi tiết |
+| `PRAGMA integrity_check` + `VACUUM` | Hằng tuần, ngoài giờ cao điểm | SQLite không tự thu nhỏ file |
+| Sao lưu | Hằng ngày | Lệnh backup của SQLite, giữ 7–30 bản; sao lưu cả `data/objects/` nếu cần giữ ảnh |
+
+Volume chứa `data/specsnap.db` và `data/objects/` phải bền vững (mount volume khi chạy Docker); mất volume = mất toàn bộ template đã học.
+
+## 6. Bảo mật
+
+- API key chỉ hiển thị một lần; DB lưu HMAC; so sánh constant-time; log chỉ ghi `prefix`.
+- Ảnh: mã hóa at-rest (SSE), bucket private, truy cập qua presigned URL ≤ 15 phút.
+- Upload: giới hạn 15 MB, kiểm tra magic bytes (không tin `Content-Type`), giải mã ảnh trong worker với giới hạn kích thước pixel (chống decompression bomb).
+- `image_url`: chỉ `https`, chặn IP nội bộ/metadata (chống SSRF), timeout 10s, giới hạn dung lượng.
+- Webhook: ký HMAC-SHA256 bằng secret riêng mỗi org.
+- Gửi ảnh ra Vision LLM bên ngoài chỉ khi `organizations.settings.allow_external_llm = true` (áp dụng cả cho đề xuất ở màn hình lạ và phân tích lý do sai sau khi khách sửa số, [ADR-010](DECISIONS.md)).
+- Kho template dùng chung chỉ chứa **quy tắc** (fingerprint, FieldSpec), không chứa ảnh; ảnh/`text_lines` của mẫu thuộc org nguồn và theo chính sách lưu ([ADR-009](DECISIONS.md)). `template_samples.truth` không bao giờ được dùng để điền kết quả cho job khác.
+
+## 7. Cấu hình (biến môi trường)
+
+| Biến | Ví dụ | Ghi chú |
+|---|---|---|
+| `SPECSNAP_DATABASE_URL` | `sqlite+aiosqlite:///data/specsnap.db` | Đổi sang `postgresql+asyncpg://...` khi chuyển PostgreSQL |
+| `SPECSNAP_DATA_DIR` | `data` | Chứa `specsnap.db` và `objects/` |
+| `SPECSNAP_BACKUP_DIR` / `_BACKUP_KEEP` | `backups` / `14` | Sao lưu hằng ngày |
+| `SPECSNAP_REDIS_URL` | *(hoãn, chưa dùng)* | Chỉ khi chuyển sang Redis + Arq |
+| `SPECSNAP_STORAGE_ENDPOINT` / `_BUCKET` / `_ACCESS_KEY` / `_SECRET_KEY` | | |
+| `SPECSNAP_KEY_PEPPER` | (secret) | HMAC API key |
+| `SPECSNAP_MAX_UPLOAD_MB` | `15` | |
+| `SPECSNAP_WORKER_CONCURRENCY` | `2` | |
+| `SPECSNAP_JOB_TIMEOUT_S` | `60` | |
+| `SPECSNAP_OCR_B_PROVIDER` | `none` / `anthropic` / `openai` | |
+| `SPECSNAP_OCR_B_API_KEY` | (secret) | |
+| `SPECSNAP_LOG_LEVEL` | `INFO` | |
+
+Mẫu đầy đủ sẽ nằm trong `.env.example` (Giai đoạn 1).
+
+## 8. Triển khai
+
+- **Dev/pilot**: `docker-compose.yml` chỉ một dịch vụ `specsnap` (API + pool worker + janitor trong cùng ứng dụng), mount một volume cho `data/`. Không cần postgres, redis, minio.
+- **Production** (một khách, một máy): như pilot, thêm sao lưu hằng ngày ra nơi khác.
+- **Mở rộng** (khi đạt điều kiện ở [ADR-011](DECISIONS.md)): chuyển sang PostgreSQL + Redis/Arq + S3, tách `api`/`worker`, autoscale worker theo độ dài queue.
+- Migration DB bằng Alembic chạy trước khi khởi động `api`.
+
+## 9. Giám sát
+
+| Metric | Mục đích |
+|---|---|
+| `specsnap_jobs_total{label,decision}` | Tỷ lệ accepted/review/rejected theo nhãn — tụt bất thường = drift |
+| `specsnap_job_duration_seconds{step}` | Thời gian từng bước pipeline |
+| `specsnap_queue_depth` | Autoscale worker |
+| `specsnap_ocr_b_calls_total`, token | Chi phí LLM |
+| `specsnap_webhook_failures_total` | |
+| `specsnap_template_status{status}` | Số template theo trạng thái `learning/auto/relearning` |
+| `specsnap_template_correction_rate{template}` | Tỉ lệ khách sửa số trên cửa sổ gần nhất — tăng ở template `auto` = drift/học sai, cảnh báo |
+| `specsnap_learning_outcome_total{outcome}` | `reinforced/learned/unlocalized/conflict` |
+| `specsnap_unknown_screen_total` | Tốc độ xuất hiện loại màn hình lạ |
+
+Log JSON có `job_id`, `org_id`, `label` ở mọi dòng.

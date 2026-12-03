@@ -1,0 +1,130 @@
+# Nhật ký quyết định (ADR)
+
+> Append-only: không sửa nội dung ADR đã `Accepted`; muốn thay đổi → tạo ADR mới với `Thay thế: ADR-xxx` và đổi trạng thái ADR cũ thành `Superseded`.
+> Mẫu: [templates/adr.md](templates/adr.md)
+
+| ID | Tiêu đề | Trạng thái | Ngày |
+|---|---|---|---|
+| ADR-001 | API bất đồng bộ với queue + webhook/polling | Accepted | 2026-12-02 |
+| ADR-002 | Xác thực bằng API key kiểu OpenAI | Accepted | 2026-12-02 |
+| ADR-003 | Chỉ trích xuất IN/OUT, không dùng công thức nghiệp vụ | Accepted | 2026-12-02 |
+| ADR-004 | Pipeline chung, khác biệt theo nhãn nằm trong profile YAML + registry locator | Accepted | 2026-12-02 |
+| ADR-005 | Không trích xuất dữ liệu ngoài màn hình máy | Accepted | 2026-12-02 |
+| ADR-006 | Vị trí IN/OUT của Keno và LoL | Accepted | 2026-12-02 |
+| ADR-007 | Làm tròn theo từng trường; truncate chỉ cho LoL | Accepted | 2026-12-02 |
+| ADR-008 | Đa nguồn OCR; Vision LLM không bao giờ là nguồn duy nhất | Proposed | 2026-12-02 |
+| ADR-009 | Chính sách lưu ảnh mặc định | Proposed | 2026-12-02 |
+| ADR-010 | Nhận dạng loại màn hình từ ảnh (không cần nhãn) + học mẫu từ xác nhận của người dùng | Accepted | 2026-12-03 |
+| ADR-011 | Lưu trữ bằng SQLite + thư mục cục bộ; hoãn Redis và PostgreSQL; chính sách dọn dữ liệu | Accepted | 2026-12-03 |
+
+---
+
+## ADR-001 — API bất đồng bộ với queue + webhook/polling
+- **Trạng thái**: Accepted · 2026-12-02 (phần hạ tầng "Redis queue" được [ADR-011](#adr-011--lưu-trữ-bằng-sqlite--thư-mục-cục-bộ-hoãn-redis-và-postgresql-chính-sách-dọn-dữ-liệu) thay tạm thời bằng hàng chờ trong SQLite; mô hình bất đồng bộ 202 + webhook/polling giữ nguyên)
+- **Bối cảnh**: Web khách hàng có hàng chờ upload; xử lý ảnh mất vài giây, có thể gọi LLM.
+- **Quyết định**: `POST /v1/extractions` trả `202` + `id` ngay; worker xử lý qua Redis queue; kết quả qua webhook có chữ ký hoặc polling. Có `wait` cho gọi đồng bộ ngắn.
+- **Hệ quả**: Phải lưu ảnh tạm cho worker (→ ADR-009); cần idempotency, retry, janitor cho job treo.
+
+## ADR-002 — Xác thực bằng API key kiểu OpenAI
+- **Trạng thái**: Accepted · 2026-12-02
+- **Quyết định**: `Authorization: Bearer sk-live-...` / `sk-test-...`; lưu HMAC + prefix; scopes; rate limit theo key.
+- **Hệ quả**: Key chỉ hiển thị một lần; cần endpoint admin quản lý key.
+
+## ADR-003 — Chỉ trích xuất IN/OUT, không dùng công thức nghiệp vụ
+- **Trạng thái**: Accepted · 2026-12-02 (khách hàng xác nhận)
+- **Bối cảnh**: v0.1 đề xuất trích nhiều trường và dùng công thức `Total Profit = Insert Coin + ... ` để tự kiểm tra.
+- **Quyết định**: Mỗi nhãn chỉ trích 2 trường `in`, `out`; vị trí khác nhau theo nhãn; không kiểm chứng bằng công thức.
+- **Hệ quả**: Mất "checksum" miễn phí → độ tin cậy dựa vào đa nguồn OCR, anchor, định dạng, quality cục bộ, lịch sử.
+
+## ADR-004 — Pipeline chung, cấu hình theo nhãn
+- **Trạng thái**: Accepted · 2026-12-02
+- **Bối cảnh**: Keno/LoL chỉ là mẫu; sẽ có nhiều nhãn với cách trích xuất khác nhau.
+- **Quyết định**: Mọi khác biệt (anchor, cột, định dạng, đơn vị, làm tròn, ngưỡng) nằm trong `src/specsnap/labels/<label>.yaml` có version. Cách tìm ô giá trị là plugin `Locator` đăng ký trong registry. Cấm `if label == ...` trong pipeline.
+- **Hệ quả**: Thêm nhãn phần lớn không cần sửa code; cần JSON Schema cho profile và eval theo nhãn.
+
+## ADR-005 — Không trích xuất dữ liệu ngoài màn hình
+- **Trạng thái**: Accepted · 2026-12-02 (khách hàng xác nhận)
+- **Quyết định**: Không đọc mã QR, nhãn dán số máy hay bất kỳ thứ gì ngoài màn hình. Pipeline cắt & nắn màn hình trước khi OCR. `machine_id` chỉ đến từ request của khách.
+- **Hệ quả**: Check lịch sử chỉ chạy khi khách gửi `machine_id`.
+
+## ADR-006 — Vị trí IN/OUT của Keno và LoL
+- **Trạng thái**: Accepted · 2026-12-02 (khách hàng xác nhận)
+- **Quyết định**:
+  - Keno: IN = dòng `CASH IN`, OUT = dòng `CASHOUT`, cột **MASTER**.
+  - LoL: IN = `TOTAL BILLS IN $` (dollar), OUT = `TOTAL HANDPAYS` (cent).
+
+## ADR-007 — Làm tròn theo từng trường; truncate chỉ cho LoL
+- **Trạng thái**: Accepted · 2026-12-02 (khách hàng xác nhận)
+- **Quyết định**: `rounding` khai báo theo trường trong profile. LoL dùng `truncate` (200179 cent → 2001.79 → 2001). Quy tắc này **không** mặc định cho nhãn khác. Keno: chờ [Q-001](OPEN_QUESTIONS.md).
+
+## ADR-008 — Đa nguồn OCR; Vision LLM không là nguồn duy nhất
+- **Trạng thái**: Proposed · 2026-12-02 (phụ thuộc [Q-005](OPEN_QUESTIONS.md))
+- **Quyết định đề xuất**: Nguồn A PaddleOCR (cục bộ, nhiều biến thể); nguồn B Vision LLM gọi dạng cascade, chỉ khi org cho phép. Giá trị chỉ do LLM đọc bị giới hạn confidence ≤ 0.70.
+- **Phương án nếu không được dùng LLM ngoài**: nguồn B là OCR cục bộ thứ hai (VD model nhận dạng chữ số tự huấn luyện).
+
+## ADR-009 — Chính sách lưu ảnh mặc định
+- **Trạng thái**: Proposed · 2026-12-02 (phụ thuộc [Q-004](OPEN_QUESTIONS.md))
+- **Quyết định đề xuất**: accepted 7 ngày (crop 30 ngày); needs_review đến khi duyệt + 30 ngày; rejected 3 ngày; cấu hình được theo org; có chế độ `ephemeral` và `image_url`. Chi tiết: [ARCHITECTURE.md §5](ARCHITECTURE.md#5-lưu-trữ-ảnh--thời-hạn).
+
+## ADR-010 — Nhận dạng loại màn hình từ ảnh (không cần nhãn) + học mẫu từ xác nhận của người dùng
+- **Trạng thái**: Accepted · 2026-12-03 (chủ dự án chốt trong phiên thiết kế)
+- **Thay thế**: — (mở rộng [ADR-004](#adr-004--pipeline-chung-cấu-hình-theo-nhãn), không thay thế; lệnh cấm `if label == ...` vẫn giữ)
+- **Bối cảnh**: Các ảnh kiểm thử cho thấy (a) người dùng chỉ gửi ảnh, không gửi nhãn hay mô tả; (b) nhiều loại màn hình mới sẽ liên tục xuất hiện (bảng đỏ `Insert Coin`/`Refund Credits`, bảng `Meters` với `Total In`/`Total Out`, bảng xanh `Bill`, ...); (c) có ảnh **không thấy chữ nhãn dòng** (menu kiểm toán phủ lên màn hình slot, cột nhãn bị che), chỉ xác định được IN/OUT theo vị trí và cấu trúc cột số. Việc viết profile YAML thủ công cho từng nhãn không theo kịp, và đầu vào "nhãn bắt buộc" không còn đúng với cách khách dùng.
+- **Quyết định**:
+  1. **Đầu vào chỉ cần ảnh.** `label` trở thành tùy chọn (chỉ là gợi ý). Pipeline OCR toàn màn hình rồi **nhận dạng loại màn hình** bằng cách so khớp với kho *template*.
+  2. **Template** = quy tắc trích IN/OUT cho một loại màn hình: dấu vân tay (chữ neo/tiêu đề, màu chủ đạo, tỉ lệ khung, "chữ ký cấu trúc" của các ô) + FieldSpec cho `in`/`out` (thêm locator `positional` theo vị trí/cấu trúc) + `unit` + `rounding`. Lưu ở DB; `keno.yaml` và `lol.yaml` là template khởi tạo (seed) viết tay.
+  3. **Vòng đời theo từng template**, không cần người duyệt nội bộ:
+     - `learning`: mọi kết quả trả kèm `confirmation_required: true`, `decision = needs_review`. Khách xác nhận đúng hoặc gửi lại số đúng.
+     - `auto`: khi trong `n` lần gần nhất có ≥ `k` lần khách xác nhận đúng (không sửa). Mặc định `n = 5`, `k = 5`, cấu hình được. Từ đây ảnh đạt ngưỡng tin cậy và các check được `accepted`, không cần xác nhận.
+     - Vẫn **lấy mẫu ngẫu nhiên 5–10%** ảnh ở trạng thái `auto` để hỏi xác nhận, và cảnh báo khi tỉ lệ sửa tăng.
+     - `relearning`: khi khách sửa số ở bất kỳ lần nào → AI phân tích lý do, sửa template, kiểm tra hồi quy, rồi quay về `learning` (gửi kết quả mới để khách xác nhận lại).
+  4. **Học từ số khách gửi.** Số khách gửi là đáp án của mẫu đó. Hệ thống định vị ngược: tìm ô mà OCR đọc được khớp số đó (xét cả quy đổi cent→dollar, `truncate`, `round`) để suy ra quy tắc. Chỉ học khi số khớp **đúng một** ô (hoặc nhóm ô tương đương) mà OCR thực sự đọc được; nếu không → lưu mẫu ở trạng thái `unlocalized`, không tạo/cập nhật template.
+  5. **Vision LLM** (chỉ khi `organizations.settings.allow_external_llm = true`, theo [Q-005](OPEN_QUESTIONS.md)) có hai việc: (a) đề xuất ứng viên IN/OUT ở **màn hình lạ** (kết quả luôn `needs_review`); (b) sau khi khách sửa số, **phân tích lý do sai và đề xuất sửa template**. LLM **không** xác nhận hay thay thế số của khách. Đề xuất sửa chỉ được áp dụng nếu **kiểm tra hồi quy không dùng LLM** qua: template mới phải trích đúng toàn bộ mẫu đã xác nhận trước đó của loại màn hình này; mâu thuẫn → cảnh báo, không tự cập nhật.
+  6. **Làm tròn suy ra từ bằng chứng** (ADR-007 giữ nguyên cho LoL). Template mới có `rounding: unknown` cho đến khi có mẫu phân biệt được (VD phần lẻ ≥ .50). Khi `unknown` và `raw` có phần lẻ → trường `needs_review`. Không mặc định `truncate` cho template khác.
+  7. **Kho template dùng chung giữa các org** (chỉ chia sẻ quy tắc, không chia sẻ ảnh, ảnh theo [ADR-009](#adr-009--chính-sách-lưu-ảnh-mặc-định)); bảng có cột `org_id` để tách sau nếu cần ([Q-008](OPEN_QUESTIONS.md)).
+- **Giữ nguyên (không đổi)**: chỉ trích `IN`/`OUT` ([ADR-003](#adr-003--chỉ-trích-xuất-inout-không-dùng-công-thức-nghiệp-vụ)); không đọc ngoài màn hình ([ADR-005](#adr-005--không-trích-xuất-dữ-liệu-ngoài-màn-hình)); không tự suy ra con số, chỉ chọn giữa ứng viên OCR đọc được; Vision LLM không bao giờ là nguồn duy nhất cho giá trị `accepted`; số do khách gửi **chỉ để học**, không bao giờ dùng để điền kết quả cho ảnh khác.
+- **Phương án đã cân nhắc**:
+  - *Người nội bộ duyệt template trước khi `active`*: an toàn hơn nhưng không mở rộng được và chủ dự án không muốn có người duyệt → thay bằng tỉ lệ xác nhận + lấy mẫu kiểm tra + hồi quy tự động.
+  - *Huấn luyện lại mô hình phân loại/OCR từ phản hồi*: cần nhiều dữ liệu, tốn kém → để sau, khi đủ mẫu.
+  - *Giữ `label` bắt buộc*: không phù hợp cách khách dùng.
+- **Hệ quả / rủi ro**:
+  - Loại màn hình lần đầu gặp **không bao giờ tự `accepted`** → chỉ số `coverage` tính trên các template đang `auto`.
+  - Độ chính xác 99.5% **không chứng minh được bằng n nhỏ** (5/5 chưa đủ) → bắt buộc có lấy mẫu kiểm tra và giám sát tỉ lệ sửa.
+  - Vòng lặp "khách xác nhận sai → học sai → trích sai → khách xác nhận sai" được chặn bởi: số phải khớp ô OCR đọc được; mẫu mới phải giải thích đúng các mẫu cũ; lấy mẫu kiểm tra. **Không chặn được** trường hợp khách luôn chọn nhầm cùng một dòng có thật trên màn hình → cần báo cáo lấy mẫu định kỳ để người nội bộ xem (không nằm trong luồng duyệt chính).
+  - Khớp nhầm giữa hai màn hình giống layout nhưng khác ý nghĩa → dùng nhiều tín hiệu, ngưỡng khớp chặt, không chắc → `needs_review`.
+  - Tài liệu phải sửa: [API.md](API.md), [PIPELINE.md](PIPELINE.md), [ARCHITECTURE.md](ARCHITECTURE.md), [LABELS.md](LABELS.md), [ROADMAP.md](ROADMAP.md), [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md).
+
+## ADR-011 — Lưu trữ bằng SQLite + thư mục cục bộ; hoãn Redis và PostgreSQL; chính sách dọn dữ liệu
+- **Trạng thái**: Accepted · 2026-12-03 (chủ dự án chọn hướng SQLite và hoãn Redis)
+- **Thay thế**: một phần [ADR-001](#adr-001--api-bất-đồng-bộ-với-queue--webhookpolling) (chỉ chi tiết hạ tầng Redis queue); các lựa chọn PostgreSQL/MinIO/Redis trong [ARCHITECTURE.md](ARCHITECTURE.md) cũ
+- **Bối cảnh**: Giai đoạn đầu chỉ có một khách, một máy chủ, lưu lượng thấp. Vận hành thêm server PostgreSQL, Redis, MinIO là gánh nặng chưa cần thiết. Vòng học ([ADR-010](#adr-010--nhận-dạng-loại-màn-hình-từ-ảnh-không-cần-nhãn--học-mẫu-từ-xác-nhận-của-người-dùng)) vẫn cần lưu trạng thái bền vững.
+- **Quyết định**:
+  1. **Database**: SQLite (một file `data/specsnap.db`), chế độ `WAL`, qua SQLAlchemy 2 (async, `aiosqlite`) + Alembic. Không cài server database.
+  2. **Hàng chờ**: không dùng Redis. Bảng `extraction_jobs` là hàng chờ **bền**: tạo job = `INSERT status='queued'`; worker nhận việc bằng `UPDATE ... SET status='processing' WHERE id = (SELECT ... queued ...)` nguyên tử. Job còn nguyên sau khi tiến trình khởi động lại.
+  3. **Tiến trình**: một dịch vụ `specsnap` chạy API và pool worker trong cùng ứng dụng (pipeline CPU nặng chạy trong `ProcessPoolExecutor`). Có thể tách worker thành tiến trình riêng nhưng **phải cùng máy và cùng volume**.
+  4. **Rate limit**: đếm trong bộ nhớ theo từng tiến trình (mất khi khởi động lại), chấp nhận được ở quy mô hiện tại. **Idempotency** lưu trong SQLite (`UNIQUE (api_key_id, idempotency_key)`).
+  5. **Ảnh**: thư mục cục bộ (`data/objects/`) qua interface `ObjectStore`; bỏ MinIO. Cần mount volume bền vững khi chạy Docker.
+  6. **Ghi tuần tự cho vòng học**: SQLite chỉ cho một writer; mọi cập nhật template dùng `BEGIN IMMEDIATE`, mỗi lần một template, để bộ đếm xác nhận không bị hỏng khi hai xác nhận đến cùng lúc.
+  7. **Tác vụ nền định kỳ (janitor)** chạy trong ứng dụng (asyncio), thay cron của Arq. Chính sách dọn dữ liệu và sao lưu: xem bảng bên dưới.
+  8. **Giữ đường lui**: truy cập qua interface `JobQueue` và `ObjectStore`, DB qua SQLAlchemy (đổi chuỗi kết nối). Chuyển sang PostgreSQL + Redis + S3 khi gặp một trong: cần nhiều máy/nhiều worker độc lập, hơn một khách với lưu lượng cao, hàng chờ cần retry bền ngoài tiến trình, hoặc ghi đồng thời trở thành nút thắt (độ trễ ghi p95 > 1 s).
+- **Chính sách dọn dữ liệu và sao lưu** (cấu hình được, mặc định):
+
+  | Việc | Tần suất | Quy tắc |
+  |---|---|---|
+  | Dọn ảnh hết hạn | Mỗi giờ | Theo `expires_at` ([ARCHITECTURE.md §5](ARCHITECTURE.md#5-lưu-trữ-ảnh--thời-hạn)) |
+  | Đưa job treo về hàng chờ | Mỗi phút | `processing` quá 5 phút → `queued` |
+  | Xóa khóa idempotency hết hạn | Mỗi giờ | Quá 24 giờ |
+  | Xóa `candidates`, `timings_ms`, `text_lines` của job cũ | Hằng ngày | Sau 90 ngày; giữ `fields`, `decision`, `result` |
+  | Gọn `template_samples` | Hằng tuần | Mỗi template giữ ~50 mẫu `confirmed` gần nhất + mọi mẫu `corrected`/`conflict` + mẫu đại diện cho mỗi quy tắc; xóa `unlocalized` cũ sau 90 ngày. **Không xóa mẫu cần cho hồi quy** |
+  | Gọn `template_versions` | Hằng tuần | Giữ bản đang dùng + ~10 bản gần nhất |
+  | Gộp `usage_events` | Hằng tháng | Gộp theo ngày rồi xóa dòng chi tiết |
+  | `PRAGMA integrity_check` + `VACUUM` | Hằng tuần, ngoài giờ cao điểm | SQLite không tự thu nhỏ file |
+  | Sao lưu `.db` | Hằng ngày | Lệnh backup của SQLite (không copy khi đang ghi); giữ 7–30 bản gần nhất; sao lưu cả `data/objects/` nếu cần giữ ảnh |
+
+- **Phương án đã cân nhắc**: PostgreSQL + Redis + MinIO (đúng thiết kế ban đầu, nhưng vận hành nặng với một khách); chỉ dùng file thuần JSON (khó truy vấn, dễ ghi chồng khi có nhiều tác vụ) — chỉ dùng cho spike.
+- **Hệ quả / rủi ro**:
+  - Không scale ngang nhiều máy. File `.db` và `data/objects/` phải nằm trên volume bền vững và có sao lưu, nếu không mất toàn bộ template đã học.
+  - Ghi đồng thời bị giới hạn; hàng chờ nhúng không phù hợp tải cao hoặc worker tách máy.
+  - Rate limit trong bộ nhớ không chính xác khi chạy nhiều tiến trình.
+  - Kiểu dữ liệu đổi: `jsonb` → JSON (TEXT), `enum` → TEXT + CHECK, `text[]` → JSON, `timestamptz` → TEXT ISO 8601 UTC. Bỏ cột `embedding` kiểu `vector` (không có pgvector); so khớp loại màn hình dùng dấu vân tay, nếu cần embedding thì lưu BLOB và tính độ tương đồng trong ứng dụng.
+  - Tài liệu phải sửa: [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md), [AGENTS.md](../AGENTS.md) mục 7.

@@ -1,0 +1,39 @@
+# Profile nhãn Keno — xem docs/LABELS.md
+label: keno
+version: 1
+status: draft
+display_name: "Keno — Terminal Audit"
+description: >
+  Màn hình TERMINAL AUDIT, nhiều màu, font pixel. Bảng có các dòng CASH IN, CASHOUT,
+  CASHPLAY, CASHWON, NETHOLD, ADJ NET và các cột MASTER, PERIOD, DAILY.
+  IN/OUT lấy ở cột MASTER (đã chốt với khách — ADR-006).
+
+screen:
+  title_anchor: ["TERMINAL AUDIT"]
+  dominant_color: null
+  aspect_ratio: null
+
+fields:
+  in:
+    locator: table_cell
+    row_anchor: ["CASH IN"]
+    exclude_rows: ["CASHPLAY", "CASHWON", "CASHOUT"]
+    column_header: "MASTER"
+    parser: decimal
+    raw_format: '^\d{1,9}\.\d{2}$'   # VD 6980.00
+    unit: dollar
+    rounding: TBD                     # chưa chốt — docs/OPEN_QUESTIONS.md Q-001
+    min: 0
+  out:
+    locator: table_cell
+    row_anchor: ["CASHOUT", "CASH OUT"]
+    exclude_rows: ["CASHPLAY", "CASHWON", "CASH IN"]
+    column_header: "MASTER"
+    parser: decimal
+    raw_format: '^\d{1,9}\.\d{2}$'   # VD 4684.10
+    unit: dollar
+    rounding: TBD                     # chưa chốt — Q-001
+    min: 0
+
+thresholds:
+  field_accept: 0.92                  # tạm thời, hiệu chỉnh sau eval

@@ -1,0 +1,37 @@
+# Profile nhãn LoL — xem docs/LABELS.md
+label: lol
+version: 1
+status: draft
+display_name: "LoL — Misc Credit Meter"
+description: >
+  Màn hình MISC CREDIT METER nền xanh. IN = TOTAL BILLS IN $ (đơn vị dollar).
+  OUT = TOTAL HANDPAYS (đơn vị cent), quy đổi sang dollar và cắt bỏ phần lẻ
+  (đã chốt với khách — ADR-006, ADR-007).
+
+screen:
+  title_anchor: ["MISC CREDIT METER"]
+  dominant_color: blue
+  aspect_ratio: null
+
+fields:
+  in:
+    locator: row_anchor
+    row_anchor: ["TOTAL BILLS IN $", "TOTAL BILLS IN"]
+    exclude_rows: []
+    parser: integer
+    raw_format: '^\d{1,9}$'          # VD 2917
+    unit: dollar
+    rounding: none
+    min: 0
+  out:
+    locator: row_anchor
+    row_anchor: ["TOTAL HANDPAYS"]
+    exclude_rows: ["CASHOUT HANDPAYS", "JACKPOT HANDPAYS"]
+    parser: integer
+    raw_format: '^\d{1,11}$'         # VD 200179 (cent)
+    unit: cent                        # 200179 -> 2001.79 dollar
+    rounding: truncate                # -> 2001 (chỉ nhãn LoL)
+    min: 0
+
+thresholds:
+  field_accept: 0.92                  # tạm thời, hiệu chỉnh sau eval

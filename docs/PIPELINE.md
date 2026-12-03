@@ -1,0 +1,250 @@
+# Luồng xử lý trích xuất (pipeline)
+
+> Cập nhật lần cuối: 2026-12-03 · Trạng thái: **Thiết kế** (chưa có code)
+> Liên quan: [LABELS.md](LABELS.md) (template/cấu hình theo loại màn hình) · [API.md](API.md#field) (định dạng kết quả) · [ADR-010](DECISIONS.md) (nhận dạng loại màn hình + học mẫu)
+
+## 1. Nguyên tắc
+
+1. **Pipeline chung, cấu hình theo template.** Mọi bước dưới đây giống nhau cho mọi loại màn hình; điểm khác nhau đọc từ template ([LABELS.md](LABELS.md)). Đầu vào chỉ cần ảnh — loại màn hình được nhận dạng ở Bước 4 ([ADR-010](DECISIONS.md)).
+2. **Không tin tuyệt đối OCR/AI.** Mỗi giá trị cần nhiều bằng chứng độc lập; thiếu bằng chứng → `needs_review`.
+3. **Không suy ra con số.** Chỉ chọn giữa các ứng viên OCR đã đọc được.
+4. **Chỉ đọc trong màn hình máy.** Mọi thứ ngoài màn hình bị loại bỏ trước khi OCR.
+5. **Thất bại sớm, rẻ.** Ảnh rõ ràng không dùng được bị `rejected` trước khi tốn chi phí OCR/LLM.
+6. **Mọi bước đều để lại dấu vết** (ảnh trung gian, ứng viên, thời gian) để debug và người duyệt xem lại.
+
+## 2. Tổng quan
+
+```
+ ảnh gốc
+   │
+   ▼
+ [1] Kiểm tra đầu vào ──────── lỗi ──► 400 (ở API) / rejected
+   ▼
+ [2] Quality gate toàn ảnh ─── quá tệ ──► rejected (too_blurry, low_resolution)
+   ▼
+ [3] Cắt & nắn màn hình ────── không thấy ──► rejected (screen_not_found)
+   ▼
+ [4] OCR toàn màn hình + nhận dạng loại màn hình (so khớp kho template)
+   │      ├─ khớp mạnh ──────► template (learning | auto)
+   │      ├─ client gửi label mà không khớp ──► rejected (label_mismatch)
+   │      └─ không khớp ─────► [4c] màn hình lạ: đề xuất ứng viên (heuristic + Vision LLM nếu org cho phép), luôn needs_review
+   ▼
+ [5] Locator theo template: tìm ô IN, ô OUT ── không thấy ──► field unreadable
+   ▼
+ [6] OCR đa nguồn trên từng ô (A → [B nếu cần])
+   ▼
+ [7] Parse + chuẩn hóa theo template (regex, đơn vị, làm tròn)
+   ▼
+ [8] Kiểm chứng (checks)
+   ▼
+ [9] Chấm tin cậy từng trường → decision của ảnh → gắn cờ confirmation_required theo trạng thái template
+   ▼
+ lưu kết quả + ảnh crop → webhook
+   ▼
+ [10] (khi người dùng xác nhận/sửa) vòng học: định vị ngược → củng cố/cập nhật template → xử lý lại
+```
+
+Interface chính (dự kiến, `src/specsnap/pipeline/`):
+
+```python
+class PipelineContext:          # truyền qua các bước
+    job_id: str
+    profile: LabelProfile
+    original: np.ndarray
+    screen: np.ndarray | None
+    text_lines: list[TextLine]  # kết quả text detection trên màn hình
+    cells: dict[str, Cell]      # "in"/"out" -> vùng crop
+    candidates: dict[str, list[Candidate]]
+    checks: list[CheckResult]
+    timings_ms: dict[str, int]
+
+class Locator(Protocol):        # pipeline/locators/
+    name: ClassVar[str]         # "row_anchor", "table_cell", ...
+    def locate(self, ctx: PipelineContext, field: FieldSpec) -> LocateResult: ...
+
+class OcrEngine(Protocol):      # pipeline/ocr/
+    name: ClassVar[str]         # "paddle", "vlm_anthropic", ...
+    def read(self, crop: np.ndarray, hint: FieldSpec) -> list[Candidate]: ...
+```
+
+## 3. Các bước
+
+### Bước 1 — Kiểm tra đầu vào
+- Magic bytes: JPEG/PNG/WebP/HEIC. Dung lượng ≤ 15 MB. Giới hạn số pixel (chống decompression bomb).
+- Xoay theo EXIF orientation, chuyển về RGB.
+- Cạnh ngắn < 600 px → `rejected: low_resolution`.
+- Tính SHA-256 để phát hiện ảnh trùng (chỉ cảnh báo trong `checks`, không chặn).
+
+### Bước 2 — Quality gate toàn ảnh
+| Chỉ số | Cách tính | Ghi chú |
+|---|---|---|
+| `blur` | Variance of Laplacian (chuẩn hóa theo kích thước) | |
+| `glare` | Tỷ lệ pixel có V > 250 (HSV) | |
+| `moire` | Năng lượng đỉnh tần số cao trong phổ FFT | Chụp màn hình LCD hay bị |
+
+Ngưỡng `rejected` toàn ảnh để **rộng** (chỉ loại ảnh hỏng hẳn). Đánh giá chính xác thực hiện cục bộ ở Bước 6.
+
+### Bước 3 — Cắt & nắn màn hình
+- Tìm tứ giác màn hình: biên sáng/contour lớn nhất có 4 góc, ưu tiên vùng có độ tương phản nội dung cao.
+- Warp perspective về hình chữ nhật; chuẩn hóa chiều rộng (VD 1600 px).
+- Nếu profile có `screen.aspect_ratio` → dùng để kiểm tra và chọn ứng viên tứ giác.
+- **Mọi pixel ngoài màn hình bị bỏ** — QR, nhãn dán số máy, viền LED không bao giờ vào OCR.
+- Lưu `screen.png`.
+- v2: detector học máy (YOLO nhẹ) khi có ≥ 300 ảnh gán khung màn hình.
+
+### Bước 4 — OCR toàn màn hình & nhận dạng loại màn hình
+- Chạy text detection + OCR nhanh trên màn hình → danh sách `text_lines` (box + text + conf), dùng lại cho Bước 5.
+- Tính **dấu vân tay** của màn hình: tập chữ neo/tiêu đề đọc được, màu chủ đạo, tỉ lệ khung, **chữ ký cấu trúc** (chuỗi kiểu ô theo thứ tự đọc, VD `$ $ $ $ $ % % % $ ...`), hình học tương đối của các ô.
+- So khớp với kho template → `match_score` (0..1) từ nhiều tín hiệu, không dựa một tín hiệu đơn lẻ (tránh khớp nhầm hai màn hình giống layout nhưng khác ý nghĩa).
+  - Khớp mạnh (≥ ngưỡng `match_accept`): dùng template đó (`learning` hoặc `auto`).
+  - Khớp yếu/không rõ giữa hai template: coi như **không khớp**, không tự chọn.
+  - Không khớp → **Bước 4c**.
+- Nếu client gửi `label` (gợi ý) và template khớp không phải nhãn đó → `rejected: label_mismatch`.
+- Không có `label`: bước này **không bao giờ** `rejected` chỉ vì không nhận dạng được; màn hình lạ đi tiếp qua 4c.
+
+#### Bước 4c — Màn hình lạ
+- Đề xuất ứng viên IN/OUT bằng heuristic từ khóa (IN: `In`, `Coin in`, `Cash in`, `Bill in`, `Insert Coin`...; OUT: `Out`, `Cashout`, `Refund`, `Handpays`...) trên các `text_lines`.
+- Nếu `organizations.settings.allow_external_llm = true`: gọi Vision LLM đề xuất `in_raw`/`out_raw` + ô tương ứng. LLM trả `null` khi không chắc.
+- Chỉ nhận ứng viên mà OCR cục bộ **cũng đọc được** (LLM không là nguồn duy nhất, không suy ra số).
+- Kết quả luôn `needs_review`, `screen.confirmation_reason = unknown_screen`, trường có `reasons: ["unknown_screen"]`.
+
+### Bước 5 — Locator: tìm ô IN / OUT
+Chạy locator được khai báo cho từng trường trong template. Chi tiết từng chiến lược: [LABELS.md — Chiến lược định vị](LABELS.md#3-chiến-lược-định-vị-locator). Màn hình không có chữ nhãn dòng dùng locator `positional` (theo vị trí/cấu trúc).
+
+Nguyên tắc chung với `row_anchor` / `table_cell`:
+1. Tìm dòng có text khớp `row_anchor` (fuzzy, ngưỡng ≥ 0.85) **và không khớp** bất kỳ `exclude_rows` nào tốt hơn.
+2. Có nhiều dòng khớp → chọn dòng điểm cao nhất; nếu hai dòng đầu chênh < 0.05 → `needs_review` (`ambiguous_row`).
+3. Lấy ô giá trị cùng hàng (chồng lấn theo trục y ≥ 50%), bên phải anchor; với `table_cell` lấy ô nằm dưới tiêu đề `column_header`.
+4. Cắt crop có lề 15%, phóng to ×2–3, lưu `crop_in.png` / `crop_out.png`.
+
+Không tìm thấy → trường `unreadable`, ảnh `rejected: field_not_found` nếu cả hai trường đều không thấy, ngược lại `needs_review`.
+
+### Bước 6 — OCR đa nguồn
+| Nguồn | Mô tả | Khi nào chạy |
+|---|---|---|
+| A — PaddleOCR | Recognition trên crop, chạy trên 3 biến thể tiền xử lý (gốc, CLAHE, threshold Otsu) | Luôn |
+| B — Vision LLM | Gửi ảnh màn hình đã nắn + crop; prompt yêu cầu JSON `{"in_raw": ..., "out_raw": ...}`, trả `null` khi không chắc, temperature 0 | Khi A chưa đồng thuận / conf thấp, **hoặc** lấy mẫu ngẫu nhiên 10% để giám sát; chỉ khi org cho phép LLM ngoài |
+
+- Mỗi lần đọc sinh `Candidate {raw, char_confs, engine, variant}`.
+- So sánh trên **chuỗi raw đầy đủ** (gồm dấu thập phân), sau khi chuẩn hóa ký tự dễ nhầm theo whitelist của parser (`O→0`, `I/l→1`, `S→5`, `B→8` chỉ khi trường là số).
+- Quality cục bộ tại crop: blur, glare, chiều cao ký tự (px) → tín hiệu `local_quality`.
+
+### Bước 7 — Parse & chuẩn hóa
+Theo `parser`, `raw_format`, `unit`, `rounding` của trường trong template. Nếu `rounding = unknown` và `raw` có phần lẻ → trường `needs_review` (`rounding_unknown`), không tự chọn cách làm tròn:
+- `raw_format` (regex) phải khớp toàn chuỗi. VD Keno `^\d{1,9}\.\d{2}$`.
+- Quy đổi đơn vị: `cent` → chia 100.
+- Làm tròn: `none` | `truncate` | `round_half_up`. VD LoL OUT `200179` cent → `2001.79` → `truncate` → `2001`.
+- `value` lưu dạng số nguyên khi `rounding ≠ none`, ngược lại dạng decimal (không dùng float).
+
+### Bước 8 — Kiểm chứng
+| Check | Ý nghĩa | Thất bại → |
+|---|---|---|
+| `screen_found` | Tìm được màn hình | `rejected` |
+| `screen_matches_label` | Chỉ khi client gửi `label`: loại màn hình khớp nhãn đó | `rejected` |
+| `screen_type_matched` | Nhận dạng được loại màn hình với `match_score` ≥ ngưỡng | màn hình lạ → `needs_review` (không `rejected`) |
+| `row_anchor_in` / `row_anchor_out` | Khớp đúng nhãn dòng, không mơ hồ | trường `needs_review` |
+| `column_header_*` | Ô nằm đúng cột cấu hình (VD MASTER) | trường `needs_review` |
+| `format_*` | `raw` khớp `raw_format` | trường `needs_review` |
+| `ocr_agree_*` | Các biến thể/nguồn cho cùng chuỗi raw | trường `needs_review` |
+| `local_quality_*` | Crop không nhòe/lóa, chữ đủ lớn | trường `needs_review` |
+| `range_*` | `value` trong `[min, max]` của profile | trường `needs_review` |
+| `history_*` *(tùy chọn)* | Có `machine_id`: không giảm so với lần `accepted` gần nhất, không tăng quá `max_delta` | trường `needs_review` |
+| `duplicate_image` | Ảnh trùng hash với job khác | chỉ cảnh báo |
+
+Không có check nào dựa trên công thức liên hệ giữa IN và OUT ([ADR-003](DECISIONS.md)).
+
+### Bước 9 — Chấm tin cậy & quyết định
+
+**Tín hiệu mỗi trường**
+
+| Tín hiệu | Phạm vi | Nguồn |
+|---|---|---|
+| `ocr_conf_min` | 0..1 | Confidence ký tự yếu nhất của ứng viên thắng |
+| `agreement` | 0..1 | Tỷ lệ lượt đọc (A×3 biến thể [+B]) cho cùng raw |
+| `anchor_score` | 0..1 | Độ khớp nhãn dòng (và tiêu đề cột) |
+| `format_ok` | 0/1 | |
+| `local_quality` | 0..1 | |
+| `history_ok` | 0/1/null | |
+
+**v1 — luật + trọng số**
+```
+conf = 0.35*ocr_conf_min + 0.35*agreement + 0.15*anchor_score + 0.15*local_quality
+nếu format_ok = 0                  → conf = min(conf, 0.30)
+nếu nguồn A và B bất đồng          → conf = min(conf, 0.60)
+nếu chỉ có nguồn B (A không đọc)   → conf = min(conf, 0.70)   # LLM không là nguồn duy nhất
+nếu anchor mơ hồ                   → conf = min(conf, 0.50)
+nếu history_ok = 0                 → conf = min(conf, 0.50)
+```
+
+**v2 — học từ dữ liệu**: logistic regression / gradient boosting trên các tín hiệu, hiệu chỉnh (isotonic/Platt) trên tập review thật, để `confidence` = xác suất đúng thực tế.
+
+**Quyết định**
+```
+field.status = accepted      nếu conf ≥ profile.thresholds.field_accept
+             = unreadable    nếu không có ứng viên hợp lệ
+             = needs_review  còn lại
+
+decision = rejected      nếu có check mức "rejected" thất bại
+         = accepted      nếu in.status = out.status = accepted
+         = needs_review  còn lại
+
+template.status = learning / relearning  → ép decision = needs_review, confirmation_required = true
+template.status = auto                   → giữ decision tính ở trên;
+                                           confirmation_required = true với xác suất audit_rate (5–10%) → reason "audit_sample"
+màn hình lạ (không có template)          → needs_review, reason "unknown_screen"
+```
+
+`field_accept` chọn **theo từng template** từ đường cong precision–coverage trên eval set, sao cho precision trên `accepted` ≥ 99.5%. Với template do hệ thống tự học (chưa có eval set riêng), dùng ngưỡng mặc định chặt và dựa vào cơ chế xác nhận ở Bước 10.
+
+### Bước 10 — Vòng học từ xác nhận của người dùng ([ADR-010](DECISIONS.md))
+
+Kích hoạt khi người dùng gọi `POST /v1/extractions/{id}/review` ([API.md §5.5](API.md#55-post-v1extractionsidreview--xác-nhận-hoặc-sửa-giá-trị)).
+
+**Xác nhận đúng (`confirmed: true`)** → ghi mẫu `confirmed`, củng cố template (`outcome: reinforced`). Cập nhật bộ đếm cửa sổ `n` lần gần nhất:
+- `learning` → `auto` khi ≥ `k` trong `n` lần gần nhất đúng (mặc định `n = k = 5`, cấu hình được).
+
+**Sửa số (`values`)**:
+1. **Định vị ngược**: trong `text_lines` tìm ô mà OCR đọc được khớp số khách gửi (thử cả `cent→dollar`, `truncate`, `round_half_up`).
+   - Không ô nào khớp → `outcome: unlocalized`: lưu số làm kết quả job, lưu mẫu `unlocalized`, **không học**.
+   - Nhiều ô khớp (VD `2250.00` lặp ở hai khối) → giữ tất cả giả thuyết tương đương, chờ mẫu sau để thu hẹp; nếu vẫn mơ hồ thì mẫu ở trạng thái `ambiguous`.
+2. **Sinh quy tắc**: có chữ nhãn → `row_anchor`/`table_cell`; không có chữ nhãn → `positional` (chỉ số trong cột/dòng + chữ ký cấu trúc). Suy ra `unit` và bằng chứng cho `rounding` (xem [ADR-010 §6](DECISIONS.md)).
+3. **Phân tích lý do** (Vision LLM nếu org cho phép): giải thích vì sao template cũ sai (nhầm dòng, đọc sai chữ số, màn hình đổi phiên bản) và đề xuất sửa. LLM **không** thay số của khách.
+4. **Kiểm tra hồi quy không dùng LLM**: template mới phải trích đúng *tất cả* mẫu `confirmed` trước đó của loại màn hình này. Pass → áp dụng (`outcome: learned`, tăng `template_version`). Fail → `outcome: conflict`, giữ template cũ, báo cho người nội bộ.
+5. Template chuyển `relearning` → xử lý lại cùng ảnh (`revision + 1`) → gửi `extraction.reprocessed` với `confirmation_required: true`; sau đó template ở `learning` và đếm lại từ đầu.
+
+**Chốt chống vòng lặp sai** (khách xác nhận sai → học sai → trích sai → xác nhận sai): số phải khớp ô OCR đọc được; mẫu mới phải giải thích đúng các mẫu cũ; lấy mẫu kiểm tra khi `auto`. Không chặn được trường hợp khách luôn chọn nhầm cùng một dòng có thật trên màn hình → báo cáo lấy mẫu định kỳ cho người nội bộ ([ROADMAP](ROADMAP.md)).
+
+Số khách gửi **chỉ dùng để học** và làm đáp án eval; không bao giờ điền vào kết quả của ảnh khác.
+
+## 4. Dấu vết debug
+
+Mỗi job lưu: `screen.png`, `crop_in.png`, `crop_out.png`, toàn bộ `candidates`, `checks`, `timings_ms`. Chạy local có cờ `--debug` xuất thêm ảnh vẽ khung các `text_lines` và anchor đã khớp vào `debug/<job_id>/`.
+
+## 5. Đánh giá (eval harness)
+
+```
+python -m eval.run --label keno [--profile-version 2] [--engines paddle,vlm]
+python -m eval.run --template tpl_...      # hồi quy trên mọi mẫu đã xác nhận của một template
+```
+Đầu vào: `datasets/<label>/ground_truth.jsonl`; mỗi mẫu người dùng đã xác nhận/sửa tự được thêm vào tập này (nếu org cho phép lưu ảnh, [Q-004](OPEN_QUESTIONS.md)). Đầu ra `eval/reports/<label>-<timestamp>.md|json`:
+
+| Metric | Định nghĩa |
+|---|---|
+| `field_accuracy` | % trường có `value` = đáp án (bất kể status) |
+| `accepted_precision` | % trường `accepted` đúng — **chỉ số quan trọng nhất** |
+| `coverage` | % ảnh có `decision = accepted` |
+| `reject_recall` | % ảnh đáp án `rejected` bị dịch vụ reject đúng |
+| `p95_latency_ms` | |
+| Bảng lỗi | Danh sách ảnh sai kèm raw đọc được, để phân tích |
+
+Mọi thay đổi pipeline/profile phải chạy eval và ghi số liệu trước/sau vào nhật ký phiên.
+
+## 6. Hiệu năng mục tiêu
+
+| Bước | Ngân sách (CPU) |
+|---|---|
+| 1–3 | ≤ 500 ms |
+| 4 (text detection toàn màn hình) | ≤ 2 s |
+| 5–7 (nguồn A) | ≤ 1.5 s |
+| Nguồn B (khi gọi) | ≤ 5 s |
+| **Tổng p95** | **≤ 10 s** |
