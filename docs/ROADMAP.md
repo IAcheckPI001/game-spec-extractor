@@ -39,7 +39,8 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [x] Hàng chờ bền trong bảng `extraction_jobs` (claim nguyên tử) + worker asyncio (pipeline chạy `asyncio.to_thread`): retry, timeout, trạng thái job; interface `JobQueue`
 - [ ] Worker dùng `ProcessPoolExecutor` (khi có pipeline thật, Giai đoạn 2)
 - [ ] Webhook có chữ ký + retry
-- [ ] `GET /v1/extractions/{id}/artifacts/{name}` (cần cơ chế URL tải cho `ObjectStore` cục bộ)
+- [x] `GET /v1/extractions/{id}/artifacts/original` (trả thẳng ảnh, không presigned URL)
+- [ ] Artifacts `screen`, `crop_in`, `crop_out` (chờ pipeline cắt màn hình, Giai đoạn 2)
 - [ ] `image_url` (kèm chống SSRF)
 - [x] Lưu ảnh qua `ObjectStore` (thư mục cục bộ); janitor xóa ảnh theo retention
 - [x] Janitor: job treo, idempotency hết hạn, dữ liệu debug cũ, `integrity_check`/`VACUUM`, sao lưu hằng ngày ([ADR-011](DECISIONS.md))
@@ -68,7 +69,7 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [x] Định vị ngược từ số khách gửi; suy ra `unit` (dollar/cent), bằng chứng `rounding`
 - [ ] Vòng đời `learning` → `auto` → `relearning` (`n`, `k` đã có, mặc định 5/5; **còn**: `audit_rate` lấy mẫu kiểm tra, `auto` thực sự `accepted` — chờ chấm tin cậy, `/admin/templates/{id}/settings`)
 - [x] Hồi quy không dùng LLM trên mọi mẫu confirmed/corrected; `conflict` thì không tự cập nhật
-- [ ] Phân tích lý do sai bằng Vision LLM + xử lý lại (`revision`, webhook `extraction.reprocessed`)
+- [ ] Phân tích lý do sai bằng Vision LLM + xử lý lại — **xử lý lại cùng ảnh đã xong** (`revision + 1`, ADR-016); còn: phân tích bằng Vision, webhook `extraction.reprocessed`, xử lý lại job khác cùng loại
 - [ ] Metrics `template_correction_rate`, `unknown_screen_total`; cảnh báo drift
 - [ ] Báo cáo lấy mẫu định kỳ cho người nội bộ xem (chốt cuối chống học sai nhất quán)
 
@@ -80,7 +81,8 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [ ] (Tùy chọn) check lịch sử khi có `machine_id`
 
 ### Giai đoạn 4 — Vận hành (tuần 7)
-- [ ] Endpoint review + artifacts; (tùy chọn) UI review nội bộ
+- [x] UI kiểm thử/review nội bộ tại `/ui` (v1, [API.md §9](API.md))
+- [ ] Artifacts còn lại (`screen`, `crop_*`) cho UI review
 - [ ] Metrics Prometheus, dashboard, cảnh báo drift theo nhãn
 - [ ] Rà soát bảo mật (SSRF `image_url`, upload, key)
 - [ ] Tài liệu tích hợp cho web khách hàng + ví dụ client

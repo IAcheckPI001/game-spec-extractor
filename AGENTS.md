@@ -53,7 +53,7 @@ Nếu code và tài liệu mâu thuẫn: **dừng lại, báo cho người dùng
 
 ## 6. Trạng thái kỹ thuật hiện tại (quan trọng)
 
-Repo đang ở **Giai đoạn 1** (khung dịch vụ đã dựng): có `pyproject.toml`, ruff, mypy `--strict`, pytest, Alembic (SQLite), API + hàng chờ + worker + janitor chạy với **pipeline GIẢ** (`src/specsnap/pipeline/stub.py`, luôn trả `needs_review`). Chưa có pipeline thật (OCR, locator, nhận dạng loại màn hình, vòng học — Giai đoạn 2/2b), chưa có CI, `docker-compose.yml`/`Dockerfile` đã viết nhưng chưa chạy thử. Không có Docker/uv trên máy dev chính; dùng venv:
+Repo đã xong phần lớn **Giai đoạn 1** (khung dịch vụ: `pyproject.toml`, ruff, mypy `--strict`, pytest, Alembic (SQLite), API + hàng chờ + worker + janitor, giao diện kiểm thử `/ui`) và đang làm **Giai đoạn 2/2b**: **pipeline v1** (`src/specsnap/pipeline/run.py`) chạy thật với RapidOCR + locator `row_anchor`/`positional` + nhận dạng loại màn hình + Vision LLM (sau cổng) + vòng học v1 (`src/specsnap/learning/`). Pipeline v1 **chưa cắt màn hình và chưa chấm tin cậy nên luôn trả `needs_review`**; không có `label` thì chỉ chạy thật khi `SPECSNAP_MATCH_SELECT=true`, còn lại rơi về pipeline giả (`pipeline/stub.py`). Bảng hiện trạng từng bước: [PIPELINE.md §0](docs/PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04). Chưa có CI, `docker-compose.yml`/`Dockerfile` đã viết nhưng chưa chạy thử. Không có Docker/uv trên máy dev chính; dùng venv:
 
 ```
 python -m venv .venv && .venv/Scripts/python.exe -m pip install -e ".[dev]"
@@ -65,7 +65,7 @@ python -m venv .venv && .venv/Scripts/python.exe -m pip install -e ".[dev]"
 .venv/Scripts/python.exe -m uvicorn specsnap.main:app
 ```
 
-Lưu ý: không chạy `ruff format` lên file `.md` (đã loại trừ trong `pyproject.toml`; từng làm hỏng khối code trong tài liệu). Tiến độ Giai đoạn 1: [ROADMAP §3](docs/ROADMAP.md#giai-đoạn-1--khung-dịch-vụ-tuần-2).
+Lưu ý: không chạy `ruff format` lên file `.md` (đã loại trừ trong `pyproject.toml`; từng làm hỏng khối code trong tài liệu). Tiến độ: [ROADMAP](docs/ROADMAP.md) và [STATUS.md](docs/progress/STATUS.md).
 
 ## 7. Quy ước kỹ thuật
 

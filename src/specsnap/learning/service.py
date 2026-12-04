@@ -8,7 +8,7 @@ có thể làm sai `recent_outcomes`; chưa xử lý lại ảnh sau khi `learne
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specsnap.core.ids import new_id
@@ -19,10 +19,11 @@ from specsnap.db.models import (
     TemplateSample,
     TemplateVersion,
 )
-from specsnap.learning.derive import derive_field, spec_reproduces
+from specsnap.learning.derive import agrees, derive_field, spec_reproduces
 from specsnap.learning.localize import Localized, localize
 from specsnap.pipeline.fingerprint import Fingerprint, compute
 from specsnap.pipeline.learned import LearnedTemplate, lines_from_json
+from specsnap.pipeline.textlines import TextLine
 
 DEFAULT_N = 5
 DEFAULT_K = 5
@@ -125,6 +126,12 @@ async def learn_from_review(
         tpl = await session.get(ScreenTemplate, source.split(":")[1])
     elif source.startswith("seed:"):
         tpl = await _ensure_seed(session, source.split(":", 1)[1])
+    if (
+        tpl is not None
+        and kind == "correct"
+        and all(agrees(result.fields.get(k, {}).get("value"), values[k]) for k in ("in", "out"))
+    ):
+        kind = "confirm"  # "sửa" ra đúng số máy đã đọc = xác nhận, không học lại (tránh vòng lặp)
     sample_status = "confirmed" if kind == "confirm" else "corrected"
     what = "confirm" if kind == "confirm" else "correct"
 
@@ -227,35 +234,113 @@ async def learn_from_review(
     )
     job.template_id = tpl.id
     job.template_version = version
-    return _outcome("learned", tpl, template_version=version)
+    reprocessed = _reprocess(job, result, tpl, version, fields, lines, values)
+    return _outcome("learned", tpl, template_version=version, reprocessed=reprocessed)
+
+
+def _reprocess(
+    job: ExtractionJob,
+    result: ExtractionResult,
+    tpl: ScreenTemplate,
+    version: int,
+    spec_fields: dict[str, dict[str, Any]],
+    lines: list[TextLine],
+    values: dict[str, Any],
+) -> bool:
+    """Xử lý lại CÙNG ảnh bằng template vừa học (revision + 1), dùng `text_lines` đã lưu.
+
+    Không chạy lại OCR/Vision. Chỉ áp dụng nếu template mới thật sự cho ra số người dùng đã
+    xác nhận (nếu không, giữ nguyên kết quả cũ). Kết quả mới vẫn cần người dùng xác nhận lại.
+    """
+    from specsnap.pipeline.run import extract_fields
+
+    if not spec_reproduces(lines, spec_fields, values):
+        return False
+    new_fields = extract_fields(lines, {"fields": spec_fields})
+    for f in new_fields.values():
+        f["status"] = "needs_review" if f["status"] != "unreadable" else "unreadable"
+        f["reasons"] += [
+            "screen_auto_matched",
+            "reprocessed_after_learning",
+            "pipeline_v1_unscored",
+            "screen_not_cropped",
+        ]
+    before = {k: result.fields.get(k, {}).get("value") for k in ("in", "out")}
+    job.revision += 1
+    result.fields = new_fields
+    result.profile_source = f"learned:{tpl.id}:{version}"
+    result.checks = [
+        *result.checks,
+        {
+            "check": "reprocessed",
+            "passed": True,
+            "detail": f"revision {job.revision} sau khi học template {tpl.id} v{version}; "
+            f"trước đó in={before['in']} out={before['out']}",
+        },
+    ]
+    job.confirmation_required = True  # API.md §5.5: xác nhận lại kết quả mới
+    job.confirmation_reason = "learning"
+    return True
 
 
 async def load_learned_templates(session: AsyncSession) -> list[LearnedTemplate]:
-    """Template tự học đang dùng (phiên bản mới nhất) cho `match`."""
-    out: list[LearnedTemplate] = []
-    templates = (
-        (
-            await session.execute(
-                select(ScreenTemplate).where(
-                    ScreenTemplate.origin == "learned", ScreenTemplate.status.in_(ACTIVE_STATUSES)
-                )
-            )
-        )
-        .scalars()
-        .all()
+    """Template tự học đang dùng (phiên bản mới nhất) cho `match` — một truy vấn, không N+1."""
+    latest = (
+        select(TemplateVersion.template_id, func.max(TemplateVersion.version).label("v"))
+        .group_by(TemplateVersion.template_id)
+        .subquery()
     )
-    for t in templates:
-        v = (
-            await session.execute(
-                select(TemplateVersion)
-                .where(TemplateVersion.template_id == t.id)
-                .order_by(TemplateVersion.version.desc())
-                .limit(1)
+    rows = (
+        await session.execute(
+            select(ScreenTemplate, TemplateVersion)
+            .join(latest, latest.c.template_id == ScreenTemplate.id)
+            .join(
+                TemplateVersion,
+                (TemplateVersion.template_id == latest.c.template_id)
+                & (TemplateVersion.version == latest.c.v),
             )
-        ).scalar_one_or_none()
-        if v is None or not t.fingerprint:
-            continue
-        out.append(
-            LearnedTemplate(t.id, v.version, Fingerprint.from_dict(t.fingerprint), v.spec["fields"])
+            .where(ScreenTemplate.origin == "learned", ScreenTemplate.status.in_(ACTIVE_STATUSES))
+            .order_by(ScreenTemplate.created_at, ScreenTemplate.id)
         )
-    return out
+    ).all()
+    return [
+        LearnedTemplate(t.id, v.version, Fingerprint.from_dict(t.fingerprint), v.spec["fields"])
+        for t, v in rows
+        if t.fingerprint
+    ]
+
+
+async def _learned_stamp(session: AsyncSession) -> tuple[Any, ...]:
+    """Dấu thay đổi rẻ của kho template tự học: số template + lần sửa cuối + số phiên bản.
+
+    Template mới, đổi trạng thái (onupdate `updated_at`) hay thêm phiên bản đều đổi dấu này.
+    """
+    learned = ScreenTemplate.origin == "learned"
+    row = (
+        await session.execute(
+            select(
+                select(func.count()).select_from(ScreenTemplate).where(learned).scalar_subquery(),
+                select(func.max(ScreenTemplate.updated_at)).where(learned).scalar_subquery(),
+                select(func.count()).select_from(TemplateVersion).scalar_subquery(),
+            )
+        )
+    ).one()
+    return tuple(row)
+
+
+class LearnedTemplateCache:
+    """Giữ danh sách template tự học giữa các job; chỉ nạp lại khi dấu thay đổi (1 truy vấn rẻ).
+
+    Worker gọi `get` mỗi job thay vì nạp lại toàn bộ kho và parse lại dấu vân tay.
+    """
+
+    def __init__(self) -> None:
+        self._stamp: tuple[Any, ...] | None = None
+        self._items: list[LearnedTemplate] = []
+
+    async def get(self, session: AsyncSession) -> list[LearnedTemplate]:
+        stamp = await _learned_stamp(session)
+        if stamp != self._stamp:
+            self._items = await load_learned_templates(session)
+            self._stamp = stamp
+        return self._items

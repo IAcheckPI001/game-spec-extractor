@@ -25,6 +25,7 @@ ALL_SCOPES = ["extractions:write", "extractions:read", "reviews:write", "admin"]
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     return Settings(
+        _env_file=None,  # không đọc .env thật (vd đã bật MATCH_SELECT)
         data_dir=tmp_path / "data",
         backup_dir=tmp_path / "backups",
         key_pepper="test-pepper",

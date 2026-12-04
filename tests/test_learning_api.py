@@ -67,6 +67,19 @@ async def test_unknown_screen_learns_template_then_reinforces_to_auto(env: Env) 
     tpl_id = body["learning"]["template_id"]
     assert body["screen"]["template_status"] == "learning"
 
+    # Xử lý lại cùng ảnh bằng template vừa học: revision 2, số máy đọc == số đã xác nhận
+    assert body["learning"]["reprocessed"] is True and body["revision"] == 2
+    assert body["fields"]["in"]["value"] == 6980
+    # 4684.10: phần lẻ < .50 chưa phân biệt được truncate/round → giữ số lẻ + cờ, không tự chọn
+    assert body["fields"]["out"]["value"] == "4684.10"
+    assert "rounding_unknown" in body["fields"]["out"]["reasons"]
+    assert "reprocessed_after_learning" in body["fields"]["in"]["reasons"]
+    assert body["screen"]["confirmation_required"] is True  # cần xác nhận lại kết quả mới
+    assert any(c["check"] == "reprocessed" for c in body["checks"])
+    # Gửi lại đúng số cũ (4684 ≈ 4684.10 sau làm tròn) = xác nhận, không học lại / lặp xử lý lại
+    again = await review(env, key, job1, {"values": {"in": 6980, "out": 4684}})
+    assert again["learning"]["outcome"] == "reinforced" and again["revision"] == 2
+
     # 5 lần xác nhận đúng liên tiếp → auto
     last: dict[str, Any] = {}
     for i in range(5):

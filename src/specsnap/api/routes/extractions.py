@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import select, update
+from sqlalchemy import case, exists, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +24,20 @@ from specsnap.learning.service import learn_from_review
 router = APIRouter(prefix="/v1/extractions", tags=["extractions"])
 
 TERMINAL = ("completed", "failed", "canceled")
+REVIEW_STATUSES = ("pending", "done", "not_required")
 _CANCEL_KEEP = timedelta(days=3)
+
+
+def _effective_label_expr() -> Any:
+    """SQL của `serialize.effective_label`: nhãn client gửi, không có thì template seed đã chọn."""
+    seed = case(
+        (
+            ExtractionResult.profile_source.like("seed:%"),
+            func.substr(ExtractionResult.profile_source, len("seed:") + 1),
+        ),
+        else_=None,
+    )
+    return func.coalesce(ExtractionJob.label, seed)
 
 
 async def _load(session: AsyncSession, job: ExtractionJob) -> dict[str, Any]:
@@ -216,32 +229,58 @@ async def list_extractions(
     status: str | None = None,
     decision: str | None = None,
     label: str | None = None,
+    review_status: str | None = None,
     machine_id: str | None = None,
     created_after: datetime | None = None,
     created_before: datetime | None = None,
     limit: int = Query(20, ge=1, le=100),
     after: str | None = None,
+    offset: int | None = Query(None, ge=0),
 ) -> dict[str, Any]:
-    stmt = select(ExtractionJob).where(ExtractionJob.org_id == auth.org_id)
+    if after is not None and offset is not None:
+        raise invalid_param("Chỉ dùng một trong 'after' hoặc 'offset'", "offset")
+    if review_status is not None and review_status not in REVIEW_STATUSES:
+        raise invalid_param(f"review_status phải thuộc {list(REVIEW_STATUSES)}", "review_status")
+
+    conds: list[Any] = [ExtractionJob.org_id == auth.org_id]
     if status:
-        stmt = stmt.where(ExtractionJob.status == status)
+        conds.append(ExtractionJob.status == status)
     if decision:
-        stmt = stmt.where(ExtractionJob.decision == decision)
+        conds.append(ExtractionJob.decision == decision)
     if label:
-        stmt = stmt.where(ExtractionJob.label == label)
+        eff = _effective_label_expr()
+        conds.append(eff.is_(None) if label == "other" else eff == label)
+    if review_status:
+        has_review = exists().where(Review.job_id == ExtractionJob.id)
+        if review_status == "done":
+            conds.append(has_review)
+        else:
+            conds.append(~has_review)
+            conds.append(ExtractionJob.confirmation_required.is_(review_status == "pending"))
     if machine_id:
-        stmt = stmt.where(ExtractionJob.machine_id == machine_id)
+        conds.append(ExtractionJob.machine_id == machine_id)
     if created_after:
-        stmt = stmt.where(ExtractionJob.created_at >= created_after)
+        conds.append(ExtractionJob.created_at >= created_after)
     if created_before:
-        stmt = stmt.where(ExtractionJob.created_at <= created_before)
+        conds.append(ExtractionJob.created_at <= created_before)
+
+    join_on = ExtractionResult.job_id == ExtractionJob.id
+    total = (
+        await session.execute(
+            select(func.count())
+            .select_from(ExtractionJob)
+            .outerjoin(ExtractionResult, join_on)
+            .where(*conds)
+        )
+    ).scalar_one()
+
+    stmt = select(ExtractionJob).outerjoin(ExtractionResult, join_on).where(*conds)
     if after:
         stmt = stmt.where(ExtractionJob.id < after)  # ULID tăng theo thời gian
-    rows = (
-        (await session.execute(stmt.order_by(ExtractionJob.id.desc()).limit(limit + 1)))
-        .scalars()
-        .all()
-    )
+    stmt = stmt.order_by(ExtractionJob.id.desc())
+    if offset:
+        stmt = stmt.offset(offset)
+    rows = (await session.execute(stmt.limit(limit + 1))).scalars().all()
     has_more = len(rows) > limit
     page = rows[:limit]
     return {
@@ -249,7 +288,36 @@ async def list_extractions(
         "data": [await _load(session, j) for j in page],
         "has_more": has_more,
         "next_cursor": page[-1].id if has_more and page else None,
+        "total": total,
     }
+
+
+@router.get("/{job_id}/artifacts/{name}")
+async def get_artifact(
+    request: Request,
+    job_id: str,
+    name: str,
+    auth: Auth = Depends(require_scope("extractions:read")),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    """v1 chỉ có `original`; trả thẳng nội dung ảnh (kho cục bộ không có presigned URL)."""
+    job = await _get_owned(session, auth, job_id)
+    if name != "original":
+        raise not_found(f"Artifact '{name}' chưa được tạo (v1 chỉ có 'original')")
+    store = request.app.state.store
+    key = job.original_object_key
+    if key is None or not await store.exists(key):
+        raise ApiError(
+            410,
+            "invalid_request_error",
+            "artifact_expired",
+            "Ảnh đã bị xóa theo chính sách lưu trữ",
+        )
+    return Response(
+        content=await store.get(key),
+        media_type=job.content_type,
+        headers={"Cache-Control": "private, max-age=300"},
+    )
 
 
 @router.post("/{job_id}/cancel")

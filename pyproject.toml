@@ -43,7 +43,7 @@ ocr = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-specsnap = ["labels/*.yaml", "labels/fingerprints.json"]
+specsnap = ["labels/*.yaml", "labels/fingerprints.json", "ui/*.html"]
 
 [tool.ruff]
 line-length = 100

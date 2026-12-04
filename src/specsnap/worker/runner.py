@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from specsnap.core.config import Settings
 from specsnap.db.base import utcnow
 from specsnap.db.models import ExtractionJob, ExtractionResult, Organization, UsageEvent
-from specsnap.learning.service import load_learned_templates
+from specsnap.learning.service import LearnedTemplateCache
+from specsnap.pipeline.deadline import Deadline, PipelineTimeout
 from specsnap.pipeline.learned import LearnedTemplate
 from specsnap.pipeline.run import run_pipeline
 from specsnap.pipeline.stub import PipelineOutput
@@ -45,6 +46,7 @@ class Worker:
         self._store = store
         self._stop = asyncio.Event()
         self._vision: VisionReader | None = None
+        self._learned = LearnedTemplateCache()
 
     def _vision_for(self, org_settings: dict[str, Any]) -> VisionReader | None:
         """Cổng gửi ảnh ra ngoài (ADR-013): công tắc tổng + API key + org không tắt."""
@@ -92,9 +94,12 @@ class Worker:
         learned: list[LearnedTemplate] = []
         if self.settings.match_select:
             async with self._sf() as session:
-                learned = await load_learned_templates(session)
+                learned = await self._learned.get(session)
         try:
             image = await self._store.get(key)
+            # Hạn chót chung cho cả thread: hết hạn thì pipeline tự dừng ở ranh giới bước kế
+            # tiếp, không chạy tiếp ngầm (giữ khóa OCR, gọi Vision) khi job đã được thử lại.
+            deadline = Deadline.after(self.settings.job_timeout_s)
             output = await asyncio.wait_for(
                 asyncio.to_thread(
                     partial(
@@ -105,10 +110,20 @@ class Worker:
                         sticker_mask=self.settings.sticker_mask,
                         match_select=self.settings.match_select,
                         learned=learned,
+                        deadline=deadline,
                     )
                 ),
                 timeout=self.settings.job_timeout_s,
             )
+        except (TimeoutError, PipelineTimeout) as exc:
+            stage = exc.args[0] if isinstance(exc, PipelineTimeout) and exc.args else None
+            log.warning("job %s quá hạn %ss (bước %s)", job_id, self.settings.job_timeout_s, stage)
+            await self._fail(
+                job_id,
+                "job_timeout",
+                f"Quá {self.settings.job_timeout_s}s" + (f" (trước bước {stage})" if stage else ""),
+            )
+            return
         except Exception as exc:  # noqa: BLE001 — mọi lỗi pipeline đều phải được ghi nhận
             log.warning("job %s lỗi: %r", job_id, exc)
             await self._fail(job_id, type(exc).__name__, str(exc) or "lỗi không rõ")

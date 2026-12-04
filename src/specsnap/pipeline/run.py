@@ -9,6 +9,7 @@ import json
 import logging
 import time
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 from importlib import resources
 from typing import Any
@@ -16,6 +17,7 @@ from typing import Any
 import yaml
 
 from specsnap.pipeline import ocr, screen, stickers, stub
+from specsnap.pipeline.deadline import Deadline, check
 from specsnap.pipeline.fingerprint import Fingerprint, compute
 from specsnap.pipeline.generic_vision import GENERIC_VISION_PROFILE
 from specsnap.pipeline.learned import LearnedTemplate, lines_to_json
@@ -106,19 +108,27 @@ def vision_fields(
     lines: list[TextLine],
     profile: dict[str, Any],
     reader: VisionReader,
+    deadline: Deadline | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
-    """IN/OUT từ Vision LLM (nguồn B) qua kiểm chứng cục bộ (lớp B); không bao giờ accepted."""
+    """IN/OUT từ Vision LLM (nguồn B) qua kiểm chứng cục bộ (lớp B); không bao giờ accepted.
+
+    Các lần đọc độc lập chạy SONG SONG (thời gian ≈ một lần gọi thay vì cộng dồn); thứ tự kết
+    quả giữ theo `variants`.
+    """
     cfg = profile["vision"]
     variants: list[str] = list(cfg.get("reads", ["original"]))
     reads: list[VisionReading] = []
     checks: list[dict[str, Any]] = []
     error: str | None = None
-    for v in variants:
-        try:
-            reads.append(reader.read(image, cfg["prompt"], variant=v))
-        except Exception as exc:  # noqa: BLE001 — mạng/API lỗi không được làm hỏng cả job
-            error = type(exc).__name__
-            log.warning("vision read (%s) lỗi: %r", v, exc)
+    check(deadline, "vision")
+    with ThreadPoolExecutor(max_workers=max(len(variants), 1)) as pool:
+        futures = [(v, pool.submit(reader.read, image, cfg["prompt"], variant=v)) for v in variants]
+        for v, fut in futures:
+            try:
+                reads.append(fut.result())
+            except Exception as exc:  # noqa: BLE001 — mạng/API lỗi không được làm hỏng cả job
+                error = type(exc).__name__
+                log.warning("vision read (%s) lỗi: %r", v, exc)
     checks.append(
         {
             "check": "vision_reads",
@@ -234,8 +244,11 @@ def run_pipeline(
     sticker_mask: str = "off",
     match_select: bool = False,
     learned: Sequence[LearnedTemplate] = (),
+    deadline: Deadline | None = None,
 ) -> PipelineOutput:
     """`vision`: reader đã qua cổng allow_external_llm (do worker quyết định); None = không gọi.
+
+    `deadline`: hạn chót của job; hết hạn → `PipelineTimeout` ở ranh giới bước kế tiếp.
 
     `sticker_mask`: cờ kiểm thử off|shadow|on (xem `_sticker_step`).
     `match_select`: cờ kiểm thử luồng chỉ-có-ảnh (ADR-015) — không có profile từ nhãn thì để
@@ -270,9 +283,12 @@ def run_pipeline(
         out.confirmation_required = False
         out.confirmation_reason = None
         return out
+    check(deadline, "sticker_mask")
     work, sticker_checks = _sticker_step(image, img, sticker_mask)
+    check(deadline, "ocr")
     lines, dropped = main_cluster(ocr.read_text_lines(work))
     t_ocr = time.perf_counter()
+    check(deadline, "locate")
     candidates: dict[str, Any] | None = None
     extra_checks: list[dict[str, Any]] = list(sticker_checks)
     auto_reasons: list[str] = []
@@ -291,7 +307,7 @@ def run_pipeline(
     assert profile is not None
     use_vision = not _supported(profile) and "vision" in profile
     if use_vision and vision is not None:
-        fields, candidates, vchecks = vision_fields(work, lines, profile, vision)
+        fields, candidates, vchecks = vision_fields(work, lines, profile, vision, deadline)
         extra_checks += vchecks
     else:
         fields = extract_fields(lines, profile)

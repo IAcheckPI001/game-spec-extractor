@@ -1,6 +1,6 @@
 # Kiến trúc hệ thống
 
-> Cập nhật lần cuối: 2026-12-03 · Trạng thái: **Thiết kế** (chưa có code)
+> Cập nhật lần cuối: 2026-12-04 · Trạng thái: **Thiết kế; khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
 > Liên quan: [API.md](API.md) · [PIPELINE.md](PIPELINE.md) · [LABELS.md](LABELS.md) · [DECISIONS.md](DECISIONS.md)
 >
 > **Lưu trữ theo [ADR-011](DECISIONS.md):** SQLite (file `.db`, WAL) + thư mục ảnh cục bộ; **hoãn Redis, PostgreSQL, MinIO**. Hàng chờ là bảng `extraction_jobs` (bền), worker chạy trong cùng ứng dụng. Chuyển sang PostgreSQL/Redis/S3 khi cần nhiều máy hoặc tải cao (điều kiện ở ADR-011). Các sơ đồ dưới đây: cột `postgres` = SQLite; `redis`/`enqueue`/`pop` = `INSERT status='queued'` và worker claim nguyên tử.
@@ -34,7 +34,7 @@
 | Service | Vai trò | Scale |
 |---|---|---|
 | `api` | Nhận request, xác thực, tạo job, trả kết quả | Ngang, stateless |
-| `worker` | Chạy pipeline trích xuất (CPU nặng, trong `ProcessPoolExecutor`; GPU tùy chọn cho OCR) | Pool trong ứng dụng; tách tiến trình phải cùng máy/volume |
+| `worker` | Chạy pipeline trích xuất (CPU nặng, trong `ProcessPoolExecutor`; GPU tùy chọn cho OCR). **Hiện tại**: `worker_concurrency` (mặc định 2) tác vụ asyncio trong tiến trình API, pipeline chạy bằng `asyncio.to_thread`; engine OCR dùng chung có khóa nên OCR tuần tự | Pool trong ứng dụng; tách tiến trình phải cùng máy/volume |
 | `webhook-sender` | Gửi callback có chữ ký, retry (chạy trong worker ở v1) | — |
 | `janitor` | Dọn ảnh, dữ liệu cũ, job treo quá timeout, sao lưu | 1 tác vụ nền |
 | SQLite | Dữ liệu bền vững + hàng chờ job | 1 file, 1 máy |
@@ -303,6 +303,7 @@ Volume chứa `data/specsnap.db` và `data/objects/` phải bền vững (mount 
 | `SPECSNAP_MAX_UPLOAD_MB` | `15` | |
 | `SPECSNAP_WORKER_CONCURRENCY` | `2` | |
 | `SPECSNAP_JOB_TIMEOUT_S` | `60` | |
+| `SPECSNAP_ENABLE_UI` | `true` | Phục vụ giao diện kiểm thử tĩnh tại `/ui` ([API.md §10](API.md)); tắt ở môi trường production |
 | `SPECSNAP_OCR_B_PROVIDER` | `none` / `anthropic` / `openai` | |
 | `SPECSNAP_OCR_B_API_KEY` | (secret) | |
 | `SPECSNAP_LOG_LEVEL` | `INFO` | |

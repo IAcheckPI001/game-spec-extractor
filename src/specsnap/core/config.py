@@ -29,13 +29,18 @@ class Settings(BaseSettings):
     allow_external_llm: bool = False
     anthropic_api_key: str | None = None
     vision_model: str = "claude-sonnet-5-5"
-    vision_timeout_s: float = 20.0  # mỗi lần gọi; 2 lần đọc + OCR phải nằm trong job_timeout_s
+    # Mỗi lần gọi (SDK thử lại 1 lần → tối đa ~2×). Các lần đọc chạy song song nên
+    # 2 × vision_timeout_s + OCR phải nằm trong job_timeout_s.
+    vision_timeout_s: float = 20.0
 
     # Cờ kiểm thử tô đen tem QR (ADR-014): off | shadow (chỉ ghi) | on (tô đen trước OCR/Vision).
     sticker_mask: Literal["off", "shadow", "on"] = "off"
 
     # Cờ kiểm thử luồng chỉ-có-ảnh (ADR-015): không có nhãn → `match` chọn profile; lạ → Vision.
     match_select: bool = False
+
+    # Giao diện kiểm thử tĩnh tại /ui (không chứa bí mật; người dùng tự nhập API key).
+    enable_ui: bool = True
 
     run_worker: bool = True
     run_janitor: bool = True

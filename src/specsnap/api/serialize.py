@@ -10,6 +10,15 @@ def iso(dt: datetime | None) -> str | None:
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ") if dt else None
 
 
+def effective_label(job_label: str | None, profile_source: str | None) -> str | None:
+    """Nhãn gợi ý của client; không có thì tên template seed pipeline đã chọn (`seed:<nhãn>`)."""
+    if job_label:
+        return job_label
+    if profile_source and profile_source.startswith("seed:"):
+        return profile_source[len("seed:") :]
+    return None
+
+
 def serialize_job(
     job: ExtractionJob,
     result: ExtractionResult | None,
@@ -21,7 +30,7 @@ def serialize_job(
         "object": "extraction",
         "status": job.status,
         "decision": job.decision,
-        "label": job.label,
+        "label": effective_label(job.label, result.profile_source if result else None),
         "revision": job.revision,
         "screen": {
             "template_id": job.template_id,

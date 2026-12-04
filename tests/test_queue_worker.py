@@ -94,13 +94,43 @@ async def test_pipeline_timeout_counts_as_failure(
     env = await make_env(run_worker=False, max_attempts=1, job_timeout_s=0)
     key = await env.make_key()
     job_id = (await env.upload(key)).json()["id"]
-    monkeypatch.setattr(runner, "run_pipeline", lambda image, label: time.sleep(0.2))  # type: ignore[arg-type]
+    monkeypatch.setattr(runner, "run_pipeline", lambda image, label, **_: time.sleep(0.2))  # type: ignore[arg-type]
     queue = SqliteJobQueue(env.sf)
     assert await queue.claim(utcnow()) == job_id
     await (await _worker(env, queue)).process(job_id)
     async with env.sf() as s:
         job = await s.get(ExtractionJob, job_id)
         assert job is not None and job.status == "failed"
+        assert job.error is not None and job.error["code"] == "job_timeout"
+
+
+async def test_worker_passes_deadline_and_pipeline_timeout_is_job_timeout(
+    make_env: MakeEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pipeline tự dừng khi quá hạn (PipelineTimeout) được ghi như timeout của job."""
+    from specsnap.pipeline.deadline import Deadline, PipelineTimeout
+
+    env = await make_env(run_worker=False, max_attempts=1, job_timeout_s=30)
+    key = await env.make_key()
+    job_id = (await env.upload(key)).json()["id"]
+    seen: list[Deadline | None] = []
+
+    def stops(image: bytes, label: str | None, **kw: object) -> PipelineOutput:
+        d = kw.get("deadline")
+        seen.append(d if isinstance(d, Deadline) else None)
+        raise PipelineTimeout("ocr")
+
+    monkeypatch.setattr(runner, "run_pipeline", stops)
+    queue = SqliteJobQueue(env.sf)
+    assert await queue.claim(utcnow()) == job_id
+    await (await _worker(env, queue)).process(job_id)
+    d = seen[0]
+    assert d is not None and 25 < d.remaining() <= 30
+    async with env.sf() as s:
+        job = await s.get(ExtractionJob, job_id)
+        assert job is not None and job.status == "failed"
+        assert job.error is not None and job.error["code"] == "job_timeout"
+        assert "ocr" in job.error["message"]
 
 
 async def test_missing_image_fails_immediately(make_env: MakeEnv) -> None:

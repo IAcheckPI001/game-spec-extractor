@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpecSnap — Kiểm thử trích xuất</title>
+<style>
+:root{--bg:#f6f5f2;--surface:#fff;--text:#1f1e1d;--muted:#6b6a66;--faint:#8f8e89;--border:#e2e0da;--border-strong:#c9c6be;--neutral:#efede8;
+--accent:#185fa5;--accent-bg:#e6f1fb;--ok:#2e7d32;--ok-bg:#e7f3e8;--warn:#8a5a00;--warn-bg:#fdf1d6;--warn-border:#e8b84a;--bad:#b3261e;--bad-bg:#fbe9e7;--in:#378add;--out:#d85a30;--primary:#1f1e1d;--on-primary:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1b1a;--surface:#262524;--text:#ecebe7;--muted:#a3a19b;--faint:#7d7b76;--border:#3a3835;--border-strong:#55524d;--neutral:#33312f;
+--accent:#85b7eb;--accent-bg:#1d3347;--ok:#8fd19a;--ok-bg:#1f3322;--warn:#f0c36a;--warn-bg:#3d3114;--warn-border:#8a6a1f;--bad:#f2a49c;--bad-bg:#43211e;--primary:#ecebe7;--on-primary:#1c1b1a}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:16px;font-weight:600;margin:0 0 12px;color:var(--muted)}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--border-strong);background:transparent;border-radius:8px;padding:0 12px;height:34px}
+button:hover{background:var(--neutral)}
+button[disabled]{opacity:.4;cursor:default}
+select,input[type=text],input[type=password]{height:34px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);padding:0 8px}
+.keycard{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;max-width:520px;margin:48px auto}
+.keycard p{margin:0 0 12px;color:var(--muted)}
+.keycard code{background:var(--neutral);padding:1px 6px;border-radius:6px;font-size:12px}
+.keycard .r{display:flex;gap:8px}.keycard input{flex:1}
+.err{color:var(--bad);font-size:13px;margin-top:8px}
+.drop{border:2px dashed var(--border-strong);border-radius:12px;padding:30px 16px;text-align:center;color:var(--muted);cursor:pointer;background:var(--neutral)}
+.drop:hover,.drop.over,.drop:focus-visible{border-color:var(--accent);color:var(--accent);outline:none}
+.upmsg{font-size:13px;margin:8px 0 0;min-height:4px}
+.upmsg .e{color:var(--bad)}
+.tb{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:18px 0 10px}
+.tb .cnt{margin-left:auto;color:var(--muted);font-size:13px}
+.hd,.row{display:grid;grid-template-columns:240px minmax(0,1fr) minmax(0,1fr) 140px;gap:12px}
+.hd{padding:0 12px 6px;font-size:12px;color:var(--faint)}
+.row{align-items:start;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);margin-bottom:10px}
+.thumb{position:relative;border-radius:8px;overflow:hidden;border:1px solid var(--border);cursor:zoom-in;background:var(--neutral);min-height:90px}
+.thumb img{display:block;width:100%}
+.thumb .ph{padding:34px 10px;text-align:center;font-size:12px;color:var(--muted)}
+.thumb .zi,.thumb .nb{position:absolute;bottom:6px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;padding:2px 8px;border-radius:6px}
+.thumb .zi{right:6px}.thumb .nb{left:6px}
+.bb{position:absolute;border:2px solid;pointer-events:none;box-sizing:border-box}
+.bb.in{border-color:var(--in)}.bb.out{border-color:var(--out)}
+.cap{font-size:12px;color:var(--faint);margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.cap .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px}
+.tag{font-size:11px;padding:1px 6px;border-radius:6px;background:var(--neutral);color:var(--muted)}
+.tag.v{background:var(--accent-bg);color:var(--accent)}
+.fld label{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.fld input{width:100%;height:44px;font:600 20px ui-monospace,Consolas,monospace;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);padding:0 10px}
+.fld input.warn{border-color:var(--warn-border);background:var(--warn-bg)}
+.fld input.edited{border-color:var(--accent);background:var(--accent-bg)}
+.fld input.bad{border-color:var(--bad)}
+.fld input[readonly]{background:var(--neutral);border-color:transparent;cursor:default}
+.hint{font-size:11px;color:var(--faint);margin-top:4px;line-height:1.4;min-height:30px;word-break:break-word}
+.hint.err{color:var(--bad)}
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:2px 8px;border-radius:6px;margin-bottom:8px}
+.c-wait{background:var(--warn-bg);color:var(--warn)}.c-run{background:var(--neutral);color:var(--muted)}
+.c-edit{background:var(--accent-bg);color:var(--accent)}.c-bad{background:var(--bad-bg);color:var(--bad)}
+.act button{width:100%;margin-bottom:6px;font-size:13px}
+.act .go{background:var(--primary);color:var(--on-primary);border-color:transparent}
+.act .ok{background:var(--ok);color:#fff;border-color:transparent;cursor:default}
+.sub{font-size:11px;color:var(--faint);margin:-2px 0 8px}
+.note{font-size:11px;line-height:1.4;margin-top:2px}
+.note.n-ok{color:var(--ok)}.note.n-warn{color:var(--warn)}.note.n-err{color:var(--bad)}
+.rs{font-size:11px;color:var(--bad);line-height:1.4;margin-bottom:8px}
+.lb{border:1px solid var(--accent);border-radius:12px;background:var(--surface);padding:12px;margin:-2px 0 10px}
+.lbt{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;font-size:13px}
+.lbt button{height:30px;padding:0 10px;font-size:13px}
+.vp{position:relative;height:420px;overflow:hidden;border-radius:8px;background:#111;cursor:grab;touch-action:none}
+.vp.drag{cursor:grabbing}
+.stage{position:absolute;left:0;top:0;transform-origin:0 0}
+.stage.anim{transition:transform .35s ease}
+.stage img{display:block;width:100%;height:100%;user-select:none;-webkit-user-drag:none}
+.lbf{display:grid;grid-template-columns:1fr 1fr 140px;gap:12px;margin-top:10px;align-items:end}
+.zl{font-size:12px;color:var(--faint);margin-left:auto}
+.pager{display:flex;justify-content:center;align-items:center;gap:4px;margin:16px 0 4px}
+.pager button{min-width:34px;padding:0 8px}
+.pager button.cur{background:var(--primary);color:var(--on-primary);border-color:transparent}
+.pager .el{width:24px;text-align:center;color:var(--faint)}
+.pinfo{text-align:center;font-size:12px;color:var(--faint)}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+footer{margin-top:28px;text-align:center;font-size:12px;color:var(--faint)}
+footer button{border:0;height:auto;padding:0;text-decoration:underline;color:var(--faint)}
+@media (max-width:760px){.hd{display:none}.row{grid-template-columns:1fr 1fr}.thumb,.cap,.act{grid-column:1/-1}.lbf{grid-template-columns:1fr 1fr}.lbf .act{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<main>
+  <section class="keycard" id="keycard" hidden>
+    <h1 style="color:var(--text)">SpecSnap · Kiểm thử trích xuất</h1>
+    <p>Dán API key để bắt đầu. Cần các scope <code>extractions:read</code>, <code>extractions:write</code> và <code>reviews:write</code>. Tạo key bằng
+      <code>python -m specsnap.cli create-key --name ui --env test</code>.</p>
+    <div class="r"><input type="password" id="keyin" placeholder="sk-test-..." aria-label="API key" autocomplete="off"><button id="keysave">Lưu key</button></div>
+    <div class="err" id="keyerr" role="alert"></div>
+  </section>
+
+  <div id="app" hidden>
+    <h1>SpecSnap · Kiểm thử trích xuất</h1>
+    <div class="drop" id="drop" tabindex="0" role="button" aria-label="Chọn hoặc thả ảnh để trích xuất">Kéo thả, dán (Ctrl+V) hoặc nhấp để chọn ảnh màn hình máy. Có thể chọn nhiều ảnh.</div>
+    <input type="file" id="file" accept="image/*,.heic,.heif" multiple hidden>
+    <div class="upmsg" id="upmsg" role="status" aria-live="polite"></div>
+
+    <div class="tb" id="tbl">
+      <select id="fl" aria-label="Lọc theo nhãn"></select>
+      <select id="fs" aria-label="Lọc theo trạng thái">
+        <option value="all">Mọi trạng thái</option>
+        <option value="review">Cần xác nhận</option>
+        <option value="auto">Đã tự duyệt</option>
+        <option value="human">Đã xác nhận</option>
+        <option value="rejected">Bị từ chối</option>
+      </select>
+      <span class="cnt" id="cnt"></span>
+    </div>
+    <div class="hd"><span>Ảnh</span><span>Giá trị IN</span><span>Giá trị OUT</span><span>Trạng thái</span></div>
+    <div id="rows"></div>
+    <nav class="pager" id="pager" aria-label="Phân trang"></nav>
+    <div class="pinfo" id="pinfo"></div>
+    <footer><button id="chkey">Đổi API key</button></footer>
+  </div>
+
+  <div id="lbhold" hidden>
+    <div class="lb" id="lb">
+      <div class="lbt">
+        <span id="lbname" style="font-weight:600;margin-right:6px"></span>
+        <button id="zo" aria-label="Thu nhỏ">−</button>
+        <button id="zi" aria-label="Phóng to">+</button>
+        <button id="zf">Vừa khung</button>
+        <button id="zin"><span class="dot" style="background:var(--in)"></span> Phóng ô IN</button>
+        <button id="zout"><span class="dot" style="background:var(--out)"></span> Phóng ô OUT</button>
+        <label style="display:flex;gap:4px;align-items:center;font-size:12px;color:var(--muted)"><input type="checkbox" id="tg" checked> Khung ô</label>
+        <span class="zl" id="zl">100%</span>
+        <button id="lbx" aria-label="Đóng">Đóng</button>
+      </div>
+      <div class="vp" id="vp"><div class="stage" id="st"><img id="lbimg" alt="Ảnh màn hình máy"></div></div>
+      <div style="font-size:12px;color:var(--faint);margin-top:6px" id="lbnote"></div>
+      <div class="lbf" id="lbf"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+(() => {
+'use strict';
+const PER = 20, LS = 'specsnap_api_key', LIGHTBOX_H = 420;
+const REASONS = {
+  screen_not_found: 'Không thấy màn hình máy — chụp chính diện, đủ khung màn hình',
+  label_mismatch: 'Màn hình không khớp nhãn đã chọn',
+  too_blurry: 'Ảnh bị nhòe — giữ máy chắc tay, lấy nét lại',
+  glare: 'Bị lóa/chói — đổi góc chụp',
+  too_small: 'Chữ quá nhỏ — chụp gần hơn',
+  field_not_found: 'Không tìm thấy dòng IN/OUT',
+  low_resolution: 'Độ phân giải thấp',
+  unreadable_image: 'Không đọc được ảnh'
+};
+const OUTCOME = {
+  reinforced: ['ok', 'Đã củng cố mẫu.'],
+  learned: ['ok', 'Đã học: template được tạo/cập nhật.'],
+  recorded: ['ok', 'Đã ghi nhận (template seed không tự sửa).'],
+  unlocalized: ['warn', 'Số không khớp ô nào OCR đọc được: đã lưu kết quả nhưng không dùng để học.'],
+  ambiguous: ['warn', 'Số khớp nhiều ô: không dùng để học.'],
+  conflict: ['warn', 'Mâu thuẫn với mẫu đã xác nhận: cần người nội bộ xem.']
+};
+const state = { items: [], total: 0, page: 1, label: 'all', status: 'all', labels: [] };
+const drafts = new Map(), editing = new Set(), notes = new Map(), errs = new Map(), imgs = new Map();
+let lbId = null, polling = false, loadSeq = 0;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const find = id => state.items.find(e => e.id === id);
+
+class ApiErr extends Error { constructor(status, code, msg) { super(msg || code || ('HTTP ' + status)); this.status = status; this.code = code; } }
+
+/* ---------- API ---------- */
+async function api(path, opts = {}) {
+  const key = localStorage.getItem(LS);
+  const res = await fetch(path, { ...opts, headers: { Authorization: 'Bearer ' + key, ...(opts.headers || {}) } });
+  if (res.status === 401) { showKey('API key không hợp lệ hoặc đã bị thu hồi.'); throw new ApiErr(401, 'invalid_api_key'); }
+  return res;
+}
+async function json(path, opts) {
+  const res = await api(path, opts);
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiErr(res.status, body?.error?.code, body?.error?.message);
+  if (body && res.headers.get('retry-after')) body._retry = res.headers.get('retry-after');
+  return body;
+}
+
+/* ---------- API key ---------- */
+function showKey(msg) { $('app').hidden = true; $('keycard').hidden = false; $('keyerr').textContent = msg || ''; $('keyin').focus(); }
+$('keysave').onclick = async () => {
+  const v = $('keyin').value.trim();
+  if (!v) { $('keyerr').textContent = 'Nhập API key.'; return; }
+  localStorage.setItem(LS, v);
+  try { await json('/v1/labels'); $('keyin').value = ''; start(); }
+  catch (e) { if (e.status !== 401) { $('keyerr').textContent = 'Không kết nối được: ' + e.message; } }
+};
+$('keyin').addEventListener('keydown', e => { if (e.key === 'Enter') $('keysave').click(); });
+$('chkey').onclick = () => { localStorage.removeItem(LS); showKey(''); };
+
+/* ---------- Dữ liệu hiển thị ---------- */
+const fv = (e, f) => e.fields && e.fields[f];
+function serverVal(e, f) {
+  if (e.result && e.result[f] != null) return String(e.result[f]);
+  const v = fv(e, f)?.value;
+  return v == null ? '' : String(v);
+}
+const draftVal = (e, f) => { const d = drafts.get(e.id); return d && d[f] !== undefined ? d[f] : serverVal(e, f); };
+const isEdited = (e, f) => draftVal(e, f) !== serverVal(e, f);
+const isApproved = e => e.review.status === 'done' || (e.decision === 'accepted' && !e.screen.confirmation_required);
+const isLocked = e => e.status === 'completed' && isApproved(e) && !editing.has(e.id);
+const isVision = e => ['in', 'out'].some(f => (fv(e, f)?.reasons || []).includes('vision_proposed')) || (e.checks || []).some(c => c.check === 'vision_reads');
+const labelName = e => { if (!e.label) return 'Chưa nhận dạng'; const l = state.labels.find(x => x.label === e.label); return l ? l.display_name : e.label; };
+const isPending = e => e.status === 'queued' || e.status === 'processing';
+
+function fieldCls(e, f) {
+  if (errs.get(e.id)?.[f]) return 'bad';
+  if (isEdited(e, f)) return 'edited';
+  if (!isLocked(e) && fv(e, f)?.status !== 'accepted') return 'warn';
+  return '';
+}
+function hintHtml(e, f) {
+  const er = errs.get(e.id)?.[f];
+  if (er) return `<div class="hint err">${esc(er)}</div>`;
+  const o = fv(e, f) || {};
+  const rs = (o.reasons || []).filter(r => r !== 'pipeline_stub').slice(0, 3).join(' · ');
+  const conf = o.confidence != null ? ` · tin cậy ${Math.round(o.confidence * 100)}%` : '';
+  return `<div class="hint">đọc: ${esc(o.raw || '—')}${conf}${rs ? '<br>' + esc(rs) : ''}</div>`;
+}
+function fieldHtml(e, f) {
+  const k = f === 'in' ? 'IN' : 'OUT', col = f === 'in' ? 'var(--in)' : 'var(--out)';
+  return `<div class="fld"><label><span class="dot" style="background:${col}"></span>${k}</label>` +
+    `<input type="text" data-id="${e.id}" data-f="${f}" class="${fieldCls(e, f)}"${isLocked(e) ? ' readonly' : ''} placeholder="Nhập số" value="${esc(draftVal(e, f))}" inputmode="decimal" autocomplete="off" aria-label="Giá trị ${k}">` +
+    hintHtml(e, f) + '</div>';
+}
+function actHtml(e) {
+  if (e.status === 'queued' || e.status === 'processing') return `<span class="chip c-run">${e.status === 'queued' ? 'Đang chờ' : 'Đang trích xuất…'}</span>`;
+  if (e.status === 'failed') return `<span class="chip c-bad">Lỗi xử lý</span><div class="rs">${esc(e.error?.message || e.error?.code || '')}</div>`;
+  if (e.status === 'canceled') return '<span class="chip c-run">Đã hủy</span>';
+  const n = notes.get(e.id), note = n ? `<div class="note n-${n.k}">${esc(n.t)}</div>` : '';
+  if (isLocked(e)) {
+    return `<button class="ok" tabindex="-1">✓ Đã duyệt</button><div class="sub">${e.review.status === 'done' ? 'Đã xác nhận' : 'Tự duyệt'}</div>` +
+      `<button data-edit="${e.id}">Chỉnh sửa</button>${note}`;
+  }
+  const changed = isEdited(e, 'in') || isEdited(e, 'out');
+  const rejected = e.decision === 'rejected' && e.review.status !== 'done';
+  const chip = editing.has(e.id) ? '<span class="chip c-edit">Đang chỉnh sửa</span>'
+    : rejected ? '<span class="chip c-bad">Bị từ chối</span>'
+    : '<span class="chip c-wait">⚠ Cần kiểm tra</span>';
+  const why = rejected && (e.reject_reasons || []).length ? `<div class="rs">${(e.reject_reasons).map(r => esc(REASONS[r] || r)).join('<br>')}</div>` : '';
+  return chip + why + `<button class="go" data-ok="${e.id}">${changed ? 'Xác nhận số đã sửa' : 'Xác nhận'}</button>` +
+    (editing.has(e.id) ? `<button data-cancel="${e.id}">Hủy</button>` : '') + note;
+}
+function rowHtml(e) {
+  const done = e.status === 'completed', vis = done && isVision(e);
+  const cap = `<div class="cap"><span class="n" title="${esc(e.metadata?.filename || e.id)}">${esc(e.metadata?.filename || e.id)}</span><span class="tag">${esc(labelName(e))}</span>${vis ? '<span class="tag v">Vision LLM</span>' : ''}</div>`;
+  const thumb = `<div class="thumb" data-open="${e.id}"><div class="ph">Đang tải ảnh…</div><img alt="${esc(e.metadata?.filename || e.id)}" hidden><span class="zi">Phóng to</span></div>`;
+  const body = done
+    ? `${fieldHtml(e, 'in')}${fieldHtml(e, 'out')}`
+    : `<div style="grid-column:2/4;color:var(--faint);font-size:13px;padding-top:20px">${e.status === 'failed' ? 'Không có số liệu.' : 'Số liệu sẽ hiện ở đây khi trích xuất xong.'}</div>`;
+  return `<div class="row" data-rowid="${e.id}"><div>${thumb}${cap}</div>${body}<div class="act" data-for="${e.id}">${actHtml(e)}</div></div>`;
+}
+
+/* ---------- Ảnh gốc (tải qua API có Bearer, không dùng <img src> trực tiếp) ---------- */
+function loadImage(id) {
+  if (!imgs.has(id)) {
+    imgs.set(id, (async () => {
+      try {
+        const res = await api(`/v1/extractions/${id}/artifacts/original`);
+        if (res.status === 410) return { err: 'Ảnh đã hết hạn lưu.' };
+        if (!res.ok) return { err: `Không tải được ảnh (${res.status}).` };
+        const url = URL.createObjectURL(await res.blob());
+        const dim = await new Promise(r => { const im = new Image(); im.onload = () => r({ w: im.naturalWidth, h: im.naturalHeight }); im.onerror = () => r(null); im.src = url; });
+        return dim ? { url, ...dim } : { err: 'Trình duyệt không hiển thị được định dạng ảnh này (HEIC?).' };
+      } catch (_) { imgs.delete(id); return { err: 'Không tải được ảnh.' }; }
+    })());
+  }
+  return imgs.get(id);
+}
+/* bbox: v1 = [x0,y0,x1,y1] pixel trên ảnh gốc (pipeline chưa nắn màn hình); hợp đồng tương lai = [x,y,w,h] tỉ lệ 0..1. */
+function ratioBox(b, w, h) {
+  if (!Array.isArray(b) || b.length !== 4 || !w || !h) return null;
+  const pad = 0.004;
+  const r = b.every(v => v <= 1.0001) ? { x: b[0], y: b[1], w: b[2], h: b[3] }
+    : { x: b[0] / w, y: b[1] / h, w: (b[2] - b[0]) / w, h: (b[3] - b[1]) / h };
+  return { x: r.x - pad, y: r.y - pad, w: r.w + 2 * pad, h: r.h + 2 * pad };
+}
+function boxesOf(e, info) {
+  if (!info || info.err || e.status !== 'completed') return { in: null, out: null };
+  return { in: ratioBox(fv(e, 'in')?.bbox, info.w, info.h), out: ratioBox(fv(e, 'out')?.bbox, info.w, info.h) };
+}
+const boxHtml = (b, k) => `<div class="bb ${k}" style="left:${b.x * 100}%;top:${b.y * 100}%;width:${b.w * 100}%;height:${b.h * 100}%"></div>`;
+function paintThumb(el, e, info) {
+  const img = el.querySelector('img'), ph = el.querySelector('.ph');
+  el.querySelectorAll('.bb,.nb').forEach(n => n.remove());
+  if (info.err) { if (ph) ph.textContent = info.err; return; }
+  if (ph) ph.remove();
+  img.src = info.url; img.hidden = false;
+  const bx = boxesOf(e, info);
+  if (bx.in) el.insertAdjacentHTML('beforeend', boxHtml(bx.in, 'in'));
+  if (bx.out) el.insertAdjacentHTML('beforeend', boxHtml(bx.out, 'out'));
+  if (e.status === 'completed' && !bx.in && !bx.out) el.insertAdjacentHTML('beforeend', `<span class="nb">${isVision(e) ? 'Vision LLM · ' : ''}không có khung ô</span>`);
+}
+async function setupThumb(el) {
+  const e = find(el.dataset.open); if (!e) return;
+  const info = await loadImage(e.id);
+  if (el.isConnected) paintThumb(el, e, info);
+}
+const io = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { io.unobserve(en.target); setupThumb(en.target); } }), { rootMargin: '300px' });
+
+/* ---------- Render ---------- */
+function pageList(n, c) {
+  if (n <= 7) return Array.from({ length: n }, (_, i) => i + 1);
+  const s = new Set([1, 2, n - 1, n, c, c - 1, c + 1].filter(v => v >= 1 && v <= n)), out = []; let p = 0;
+  [...s].sort((a, b) => a - b).forEach(k => { if (p && k - p > 1) out.push('…'); out.push(k); p = k; });
+  return out;
+}
+function renderRow(id) {
+  const e = find(id), old = document.querySelector(`[data-rowid="${id}"]`);
+  if (!e || !old) return;
+  const t = document.createElement('div'); t.innerHTML = rowHtml(e);
+  const neu = t.firstElementChild; old.replaceWith(neu);
+  setupThumb(neu.querySelector('.thumb'));
+  if (lbId === id) renderLbForm();
+}
+function render() {
+  $('lbhold').appendChild($('lb'));
+  const box = $('rows');
+  box.innerHTML = state.items.length ? state.items.map(rowHtml).join('')
+    : `<div class="empty">${state.total === 0 && state.label === 'all' && state.status === 'all' ? 'Chưa có ảnh nào. Thả ảnh vào khung phía trên để bắt đầu.' : 'Không có ảnh nào khớp bộ lọc.'}</div>`;
+  box.querySelectorAll('.thumb').forEach(el => io.observe(el));
+  const pages = Math.max(1, Math.ceil(state.total / PER)), p = state.page;
+  $('cnt').textContent = state.total + ' ảnh';
+  let h = `<button data-p="${p - 1}" aria-label="Trang trước"${p < 2 ? ' disabled' : ''}>‹</button>`;
+  pageList(pages, p).forEach(x => { h += x === '…' ? '<span class="el">…</span>' : `<button data-p="${x}" class="${x === p ? 'cur' : ''}"${x === p ? ' aria-current="page"' : ''}>${x}</button>`; });
+  h += `<button data-p="${p + 1}" aria-label="Trang sau"${p >= pages ? ' disabled' : ''}>›</button>`;
+  $('pager').innerHTML = state.total ? h : '';
+  $('pinfo').textContent = state.total ? `Hiển thị ${(p - 1) * PER + 1}–${(p - 1) * PER + state.items.length} trên ${state.total} · ${PER} dòng mỗi trang` : '';
+  if (lbId) { const row = document.querySelector(`[data-rowid="${lbId}"]`); if (row && find(lbId)?.status === 'completed') { row.after($('lb')); renderLbForm(); } else lbId = null; }
+}
+function listQuery() {
+  const q = new URLSearchParams({ limit: PER, offset: (state.page - 1) * PER });
+  if (state.label !== 'all') q.set('label', state.label);
+  if (state.status === 'review') q.set('review_status', 'pending');
+  if (state.status === 'auto') { q.set('decision', 'accepted'); q.set('review_status', 'not_required'); }
+  if (state.status === 'human') q.set('review_status', 'done');
+  if (state.status === 'rejected') q.set('decision', 'rejected');
+  return '/v1/extractions?' + q;
+}
+async function loadList() {
+  const seq = ++loadSeq;
+  $('cnt').textContent = 'Đang tải…';
+  try {
+    let body = await json(listQuery());
+    const pages = Math.max(1, Math.ceil(body.total / PER));
+    if (state.page > pages) { state.page = pages; body = await json(listQuery()); }
+    if (seq !== loadSeq) return;
+    state.items = body.data; state.total = body.total;
+    render();
+  } catch (e) { if (e.status !== 401) $('cnt').textContent = 'Lỗi tải danh sách: ' + e.message; }
+}
+function resetFilters() {
+  state.page = 1; state.label = 'all'; state.status = 'all'; $('fl').value = 'all'; $('fs').value = 'all';
+}
+$('fl').onchange = e => { state.label = e.target.value; state.page = 1; loadList(); };
+$('fs').onchange = e => { state.status = e.target.value; state.page = 1; loadList(); };
+$('pager').addEventListener('click', ev => {
+  const b = ev.target.closest('[data-p]'); if (!b || b.disabled) return;
+  state.page = +b.dataset.p; loadList(); $('tbl').scrollIntoView({ block: 'start' });
+});
+
+/* ---------- Poll: một request danh sách mỗi nhịp, chỉ cập nhật dòng đang chờ ---------- */
+async function tick() {
+  if (polling || document.hidden || $('app').hidden || !state.items.some(isPending)) return;
+  polling = true;
+  try {
+    const body = await json(listQuery());
+    for (const fresh of body.data) {
+      const i = state.items.findIndex(e => e.id === fresh.id);
+      if (i >= 0 && isPending(state.items[i]) && (fresh.status !== state.items[i].status)) { state.items[i] = fresh; renderRow(fresh.id); }
+    }
+  } catch (_) { /* nhịp sau thử lại; 401 đã hiện form key */ }
+  polling = false;
+}
+setInterval(tick, 2000);
+
+/* ---------- Chỉnh sửa & xác nhận ---------- */
+function syncCopies(id) {
+  const e = find(id); if (!e) return;
+  document.querySelectorAll(`input[data-id="${id}"]`).forEach(inp => {
+    inp.className = fieldCls(e, inp.dataset.f);
+    const dv = draftVal(e, inp.dataset.f);
+    if (inp !== document.activeElement && inp.value !== dv) inp.value = dv;
+    inp.parentNode.querySelector('.hint').outerHTML = hintHtml(e, inp.dataset.f);
+  });
+  document.querySelectorAll(`.act[data-for="${id}"]`).forEach(a => { a.innerHTML = actHtml(e); });
+}
+document.addEventListener('input', ev => {
+  const t = ev.target; if (!(t.dataset && t.dataset.id && t.dataset.f)) return;
+  const d = drafts.get(t.dataset.id) || {}; d[t.dataset.f] = t.value; drafts.set(t.dataset.id, d);
+  const er = errs.get(t.dataset.id); if (er) delete er[t.dataset.f];
+  notes.delete(t.dataset.id); syncCopies(t.dataset.id);
+});
+document.addEventListener('keydown', ev => {
+  const t = ev.target; if (ev.key === 'Enter' && t.dataset && t.dataset.id && t.dataset.f && !t.readOnly) confirmRow(t.dataset.id);
+});
+document.addEventListener('click', ev => {
+  const ok = ev.target.closest('[data-ok]'); if (ok) { confirmRow(ok.dataset.ok); return; }
+  const ed = ev.target.closest('[data-edit]'); if (ed) { editing.add(ed.dataset.edit); notes.delete(ed.dataset.edit); syncCopies(ed.dataset.edit); return; }
+  const ca = ev.target.closest('[data-cancel]'); if (ca) { drafts.delete(ca.dataset.cancel); errs.delete(ca.dataset.cancel); editing.delete(ca.dataset.cancel); syncCopies(ca.dataset.cancel); return; }
+  const op = ev.target.closest('[data-open]'); if (op) openLb(op.dataset.open);
+});
+async function confirmRow(id) {
+  const e = find(id); if (!e || e.status !== 'completed') return;
+  const d = { in: draftVal(e, 'in').trim(), out: draftVal(e, 'out').trim() }, er = {};
+  for (const f of ['in', 'out']) if (!/^\d+(\.\d+)?$/.test(d[f])) er[f] = d[f] === '' ? 'Nhập số' : 'Nhập số không âm, ví dụ 4684';
+  if (er.in || er.out) { errs.set(id, er); syncCopies(id); return; }
+  errs.delete(id);
+  // `confirmed: true` chỉ đúng khi số khớp giá trị MÁY đọc (fields); số khác (kể cả khác `result` cũ) phải gửi `values`.
+  const machine = f => { const v = fv(e, f)?.value; return v == null ? null : Number(v); };
+  const same = machine('in') !== null && machine('out') !== null && Number(d.in) === machine('in') && Number(d.out) === machine('out');
+  const body = same ? { confirmed: true, reviewer: 'test-ui' } : { values: { in: Number(d.in), out: Number(d.out) }, reviewer: 'test-ui' };
+  notes.set(id, { k: 'ok', t: 'Đang gửi…' }); syncCopies(id);
+  try {
+    const res = await json(`/v1/extractions/${id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const learning = res.learning; delete res.learning;
+    const i = state.items.findIndex(x => x.id === id); if (i >= 0) state.items[i] = res;
+    drafts.delete(id); editing.delete(id);
+    const o = OUTCOME[learning?.outcome] || ['ok', 'Đã lưu.'];
+    notes.set(id, { k: o[0], t: o[1] });
+  } catch (err) {
+    if (err.status === 401) return;
+    notes.set(id, { k: 'err', t: err.message });
+  }
+  renderRow(id);
+}
+
+/* ---------- Lightbox ---------- */
+const vp = $('vp'), st = $('st'), limg = $('lbimg');
+let S = 1, TX = 0, TY = 0, SW = 0, SH = 0, curBoxes = { in: null, out: null };
+function apply(anim) { st.classList.toggle('anim', !!anim); st.style.transform = `translate(${TX}px,${TY}px) scale(${S})`; $('zl').textContent = Math.round(S * 100) + '%'; }
+function fit(anim) { SW = vp.clientWidth; const vh = vp.clientHeight; SH = SW * (st.dataset.ar || 0.625); st.style.width = SW + 'px'; st.style.height = SH + 'px'; S = Math.min(1, vh / SH); TX = (SW - SW * S) / 2; TY = (vh - SH * S) / 2; apply(anim); }
+function zoomAt(px, py, f, anim) { const n = Math.max(0.2, Math.min(12, S * f)); TX = px - (px - TX) * (n / S); TY = py - (py - TY) * (n / S); S = n; apply(anim); }
+function zoomBox(b, anim) { if (!b) return; const vh = vp.clientHeight, n = Math.min(10, SW * 0.7 / (b.w * SW), vh * 0.7 / (b.h * SH)); S = n; TX = SW / 2 - (b.x + b.w / 2) * SW * n; TY = vh / 2 - (b.y + b.h / 2) * SH * n; apply(anim); }
+vp.addEventListener('wheel', ev => { ev.preventDefault(); const r = vp.getBoundingClientRect(); zoomAt(ev.clientX - r.left, ev.clientY - r.top, ev.deltaY < 0 ? 1.15 : 1 / 1.15, false); }, { passive: false });
+let drag = null;
+vp.addEventListener('pointerdown', ev => { drag = { x: ev.clientX, y: ev.clientY, tx: TX, ty: TY }; vp.classList.add('drag'); vp.setPointerCapture(ev.pointerId); });
+vp.addEventListener('pointermove', ev => { if (!drag) return; TX = drag.tx + ev.clientX - drag.x; TY = drag.ty + ev.clientY - drag.y; apply(false); });
+vp.addEventListener('pointerup', () => { drag = null; vp.classList.remove('drag'); });
+vp.addEventListener('dblclick', ev => { const r = vp.getBoundingClientRect(); zoomAt(ev.clientX - r.left, ev.clientY - r.top, 2, true); });
+$('zi').onclick = () => zoomAt(vp.clientWidth / 2, vp.clientHeight / 2, 1.4, true);
+$('zo').onclick = () => zoomAt(vp.clientWidth / 2, vp.clientHeight / 2, 1 / 1.4, true);
+$('zf').onclick = () => fit(true);
+$('zin').onclick = () => zoomBox(curBoxes.in, true);
+$('zout').onclick = () => zoomBox(curBoxes.out, true);
+$('lbx').onclick = () => { lbId = null; $('lbhold').appendChild($('lb')); };
+$('tg').onchange = ev => st.querySelectorAll('.bb').forEach(n => { n.style.display = ev.target.checked ? '' : 'none'; });
+function renderLbForm() {
+  const e = find(lbId); if (!e) return;
+  $('lbf').innerHTML = e.status === 'completed' ? `${fieldHtml(e, 'in')}${fieldHtml(e, 'out')}<div class="act" data-for="${e.id}">${actHtml(e)}</div>` : '';
+}
+async function openLb(id) {
+  const e = find(id); if (!e || e.status !== 'completed') return;
+  const info = await loadImage(id);
+  if (info.err) { notes.set(id, { k: 'err', t: info.err }); syncCopies(id); return; }
+  lbId = id;
+  $('lbname').textContent = e.metadata?.filename || e.id;
+  limg.src = info.url; st.dataset.ar = info.h / info.w;
+  st.querySelectorAll('.bb').forEach(n => n.remove());
+  curBoxes = boxesOf(e, info);
+  if (curBoxes.in) st.insertAdjacentHTML('beforeend', boxHtml(curBoxes.in, 'in'));
+  if (curBoxes.out) st.insertAdjacentHTML('beforeend', boxHtml(curBoxes.out, 'out'));
+  $('tg').checked = true;
+  $('zin').disabled = !curBoxes.in; $('zout').disabled = !curBoxes.out;
+  $('lbnote').textContent = (curBoxes.in || curBoxes.out)
+    ? 'Cuộn chuột để zoom tại con trỏ, kéo để di chuyển, nhấp đúp để phóng thêm.'
+    : (isVision(e) ? 'Số do Vision LLM đọc nên không có khung ô: hãy zoom bằng tay để đối chiếu rồi nhập số. ' : 'Pipeline không định vị được ô nào trên ảnh này. ') + 'Cuộn chuột để zoom, kéo để di chuyển.';
+  const row = document.querySelector(`[data-rowid="${id}"]`);
+  if (!row) return;
+  row.after($('lb')); renderLbForm(); fit(false);
+  $('lb').scrollIntoView({ block: 'nearest' });
+}
+
+/* ---------- Upload ---------- */
+const queue = []; let active = 0, sent = 0, planned = 0, upErrors = [];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'k' + Date.now() + Math.random().toString(16).slice(2));
+function renderUp() {
+  const prog = planned && sent < planned ? `Đang gửi ${Math.min(sent + 1, planned)}/${planned}…` : '';
+  $('upmsg').innerHTML = esc(prog) + upErrors.map(m => `<div class="e">${esc(m)}</div>`).join('');
+}
+function enqueue(files) {
+  if (!active && !queue.length) { planned = 0; sent = 0; upErrors = []; }
+  for (const f of files) {
+    if (!(f.type || '').startsWith('image/') && !/\.(heic|heif)$/i.test(f.name)) { upErrors.push(`${f.name}: không phải ảnh`); continue; }
+    queue.push(f); planned++;
+  }
+  renderUp(); pump();
+}
+function pump() {
+  while (active < 2 && queue.length) {
+    const f = queue.shift(); active++;
+    send(f).catch(err => { if (err.status !== 401) upErrors.push(`${f.name}: ${err.message}`); })
+      .finally(() => { active--; sent++; renderUp(); pump(); });
+  }
+}
+async function send(f) {
+  for (let attempt = 0; ; attempt++) {
+    const fd = new FormData(); fd.append('file', f, f.name);
+    fd.append('metadata', JSON.stringify({ filename: f.name, source: 'test-ui' }));
+    const res = await api('/v1/extractions', { method: 'POST', body: fd, headers: { 'Idempotency-Key': uuid() } });
+    if (res.status === 429 && attempt < 3) { await sleep((+res.headers.get('retry-after') || 2) * 1000); continue; }
+    const body = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiErr(res.status, body?.error?.code, body?.error?.message);
+    resetFilters(); clearTimeout(send.t); send.t = setTimeout(loadList, 250);
+    return body;
+  }
+}
+const drop = $('drop'), fileIn = $('file');
+drop.onclick = () => fileIn.click();
+drop.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); fileIn.click(); } });
+fileIn.onchange = () => { enqueue([...fileIn.files]); fileIn.value = ''; };
+['dragenter', 'dragover'].forEach(n => drop.addEventListener(n, ev => { ev.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(n => drop.addEventListener(n, ev => { ev.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', ev => enqueue([...ev.dataTransfer.files]));
+document.addEventListener('paste', ev => {
+  if ($('app').hidden) return;
+  const files = [...(ev.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+  if (files.length) enqueue(files.map((f, i) => f.name && f.name !== 'image.png' ? f : new File([f], `dan-${Date.now()}-${i}.png`, { type: f.type })));
+});
+
+/* ---------- Khởi động ---------- */
+async function start() {
+  $('keycard').hidden = true; $('app').hidden = false;
+  try {
+    const body = await json('/v1/labels');
+    state.labels = body.data;
+    $('fl').innerHTML = '<option value="all">Mọi nhãn</option>' + state.labels.map(l => `<option value="${esc(l.label)}">${esc(l.display_name)}</option>`).join('') + '<option value="other">Other (chưa nhận dạng)</option>';
+    $('fl').value = state.label;
+  } catch (e) { if (e.status === 401) return; }
+  loadList();
+}
+const m = /[#&]key=([^&]+)/.exec(location.hash);
+if (m) { localStorage.setItem(LS, decodeURIComponent(m[1])); history.replaceState(null, '', location.pathname); }
+if (localStorage.getItem(LS)) start(); else showKey('');
+})();
+</script>
+</body>
+</html>

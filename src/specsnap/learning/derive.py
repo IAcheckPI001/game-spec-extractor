@@ -69,16 +69,15 @@ def spec_reproduces(
     from specsnap.pipeline.run import extract_fields
 
     got = extract_fields(lines, {"fields": fields})
-    for k in ("in", "out"):
-        v = got[k]["value"]
-        if v is None:
-            return False
-        got_d, want = Decimal(str(v)), Decimal(str(truth[k]))
-        ok = got_d == want or (
-            got_d != got_d.to_integral_value()  # số lẻ: chấp nhận nếu một cách làm tròn khớp đáp án
-            and want
-            in (got_d.to_integral_value(ROUND_DOWN), got_d.to_integral_value(ROUND_HALF_UP))
-        )
-        if not ok:
-            return False
-    return True
+    return all(agrees(got[k]["value"], truth[k]) for k in ("in", "out"))
+
+
+def agrees(got: Any, truth: Any) -> bool:
+    """Số máy đọc khớp đáp án (số lẻ: chấp nhận nếu một cách làm tròn cho ra đáp án)."""
+    if got is None or truth is None:
+        return False
+    got_d, want = Decimal(str(got)), Decimal(str(truth))
+    return got_d == want or (
+        got_d != got_d.to_integral_value()
+        and want in (got_d.to_integral_value(ROUND_DOWN), got_d.to_integral_value(ROUND_HALF_UP))
+    )

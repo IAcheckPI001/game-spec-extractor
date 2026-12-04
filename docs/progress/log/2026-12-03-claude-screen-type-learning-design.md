@@ -128,6 +128,13 @@ Mã: `eval/spike/{ocr_all,show,analyze,analyze_color,keno_probe}.py` (RapidOCR +
 - Đo ảnh thật (`eval/spike/learn_probe.py`): học được 5/12 ảnh có đáp án (toàn red_table); keno không học được (OCR không đọc digit), lol/slot_audit `ambiguous` (số trùng nhiều ô/đơn vị); áp rule sang ảnh cùng loại 8 đúng / 12 có cờ / 0 sai im lặng. Cỡ mẫu rất nhỏ.
 - **Chưa làm**: `auto` → `accepted` (chấm tin cậy), lấy mẫu kiểm tra, xử lý lại ảnh sau `learned`, `BEGIN IMMEDIATE`, `/admin/templates/{id}/samples|settings`, gộp nhiều mẫu để gỡ `ambiguous`.
 
+## Đã làm (đợt 17 — xử lý lại ảnh sau khi học)
+- `learning/service._reprocess`: sau `learned`, chạy lại locator của template mới trên `text_lines` đã lưu (không OCR/Vision) → `job.revision + 1`, thay `fields`, `profile_source = learned:*`, check `reprocessed`, `confirmation_required = true`; chỉ áp dụng khi `spec_reproduces` đúng số đã xác nhận. `learning.reprocessed` trong response.
+- Sửa kèm: "sửa" ra đúng số máy đã đọc (`derive.agrees`, chấp nhận làm tròn) = xác nhận → `reinforced`, tránh học lại/lặp xử lý lại vô hạn.
+- Phát hiện: out `4684.10` sau xử lý lại giữ số lẻ + `rounding_unknown` (phần lẻ < .50 chưa phân biệt được) — đúng thiết kế, phụ thuộc Q-001; `confirmed: true` sau đó sẽ gửi 4684.10, không phải 4684.
+- pytest 93 passed (khi ép `SPECSNAP_MATCH_SELECT=false`, `SPECSNAP_STICKER_MASK=off`), ruff + mypy sạch. **Lưu ý**: `test_create_and_complete` fail nếu `.env` bật `MATCH_SELECT` (test chưa cô lập khỏi `.env`) — chưa sửa.
+- **Chưa làm**: webhook, xử lý lại các job khác cùng loại đang chờ, kiểm chứng trên ảnh thật qua API (mới có test dữ liệu giả).
+
 ## Việc tiếp theo / bàn giao
 - Thu số liệu `SPECSNAP_STICKER_MASK=shadow/on` trên nhiều ảnh thật; đạt (0 che trúng đáp án, không xấu đi) mới chuyển ADR-014 sang Accepted và đổi mặc định.
 - Cấp `SPECSNAP_ANTHROPIC_API_KEY`, chạy thử keno thật trên 6 ảnh `datasets/keno/`, đo độ chính xác so với đáp án; chốt Q-001 (làm tròn) để keno có đáp án nguyên.

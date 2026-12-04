@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import HTMLResponse
 from sqlalchemy import text
 
 from specsnap import __version__
@@ -99,6 +100,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async with request.app.state.session_factory() as session:
             await session.execute(text("SELECT 1"))
         return {"status": "ok", "version": __version__}
+
+    if settings.enable_ui:
+
+        @app.get("/ui", include_in_schema=False)
+        async def test_ui() -> HTMLResponse:
+            # Đọc mỗi lần gọi để sửa HTML không cần khởi động lại khi dev.
+            html = (resources.files("specsnap.ui") / "index.html").read_text(encoding="utf-8")
+            return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
     app.include_router(extractions.router)
     app.include_router(labels.router)

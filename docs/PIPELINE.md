@@ -1,7 +1,31 @@
 # Luồng xử lý trích xuất (pipeline)
 
-> Cập nhật lần cuối: 2026-12-03 · Trạng thái: **Thiết kế** (chưa có code)
+> Cập nhật lần cuối: 2026-12-04 · Trạng thái: **Thiết kế + pipeline v1 đã chạy một phần** (xem §0 Hiện trạng)
 > Liên quan: [LABELS.md](LABELS.md) (template/cấu hình theo loại màn hình) · [API.md](API.md#field) (định dạng kết quả) · [ADR-010](DECISIONS.md) (nhận dạng loại màn hình + học mẫu)
+
+## 0. Hiện trạng code (pipeline v1, 2026-12-04)
+
+Các mục §1–§6 là **thiết kế đích**. Code hiện tại (`src/specsnap/pipeline/run.py`) mới làm một phần; bảng dưới là nguồn đúng về những gì đang chạy.
+
+| Bước | Thiết kế | Code hiện tại |
+|---|---|---|
+| Chọn luồng | Chỉ cần ảnh | Có `label` có profile seed → dùng profile đó. Không có `label` → chỉ chạy thật khi `SPECSNAP_MATCH_SELECT=true` ([ADR-015](DECISIONS.md)); còn lại, hoặc thiếu thư viện OCR → **pipeline giả** (`stub.py`) |
+| 1 Kiểm tra đầu vào | Như §3 | Ở tầng API: magic bytes (`core/images.py`), giới hạn dung lượng, SHA-256 (dùng cho idempotency). **Chưa có**: giới hạn số pixel, xoay EXIF, `low_resolution`, cảnh báo `duplicate_image`; HEIC nhận ở API nhưng OpenCV không giải mã → `unreadable_image` |
+| 2 Quality gate | blur, glare, moire | blur (Laplacian, cạnh dài 640) < 5 → `too_blurry`; glare > 0.6 → `too_much_glare`; **chưa có moire** (`pipeline/screen.py`) |
+| 3 Cắt & nắn màn hình | Dò tứ giác, warp | **Chưa có** bộ dò ([ADR-012](DECISIONS.md)); OCR trên ảnh gốc, gắn `screen_not_cropped`. Tùy chọn tô đen tem QR sau cờ `SPECSNAP_STICKER_MASK` off/shadow/on ([ADR-014](DECISIONS.md)) |
+| 4 OCR toàn màn hình | PaddleOCR | **RapidOCR (onnxruntime)**, một lượt trên toàn ảnh; `main_cluster` loại cụm chữ nhỏ ở xa (`pipeline/textlines.py`) |
+| 4 Nhận dạng loại | Nhiều tín hiệu | `pipeline/match.py`: trigram chữ 0.35, chuỗi kiểu ô 0.25, hình học x 0.25, số dòng 0.15; ngưỡng 0.7, cách biệt 0.08. Kho = `labels/fingerprints.json` (seed) + template tự học (mỗi template **1 dấu vân tay** của mẫu đầu). Có `label` → chỉ chạy **shadow** (ghi `screen_match_shadow`, không ảnh hưởng kết quả) |
+| 4c Màn hình lạ | Heuristic + Vision | Chỉ Vision tổng quát (`pipeline/generic_vision.py`) nếu cổng `allow_external_llm` mở ([ADR-013](DECISIONS.md)); đóng → pipeline giả nhưng vẫn lưu `text_lines` để học. **Chưa có heuristic từ khóa** |
+| 5 Locator | `row_anchor`, `table_cell`, `positional` | `row_anchor` (thêm cờ `ambiguous_row`, `mixed_row`, số sau dấu `:`) và `positional` (bắt buộc `structure_signature`). **Chưa có `table_cell`**. Chưa cắt/lưu crop |
+| 6 OCR đa nguồn | A × 3 biến thể + B | **Chưa OCR lại trên crop**, không có biến thể. Nguồn B (Vision) chỉ dùng cho profile có khối `vision` (keno, màn hình lạ): 2 lần đọc song song `original` + `enhanced`, kiểm định dạng, đồng thuận, đối chiếu chữ số với OCR cục bộ (`ocr_corroborated` / `ocr_not_corroborated`) |
+| 7 Chuẩn hóa | Như §3 | Đã có (`pipeline/normalize.py`) |
+| 8 Kiểm chứng | Bảng §3 | Chỉ một phần: quality, `stray_text_filter`, `screen_match*`, `vision_reads`, `vision_gate`, `sticker_mask`. Chưa có `range_*`, `history_*`, `duplicate_image`, `local_quality_*` |
+| 9 Chấm tin cậy | Công thức v1 | **Chưa có**. `confidence` = min(conf OCR, điểm locator) chỉ để tham khảo; mọi trường `needs_review` (`pipeline_v1_unscored`), decision không bao giờ `accepted`, `confirmation_reason = unscored` |
+| 10 Vòng học | Như §3 | Đã có v1 ([ADR-016](DECISIONS.md), `learning/`): định vị ngược, sinh rule, hồi quy, đếm `learning → auto`, xử lý lại cùng ảnh từ `text_lines` đã lưu. Template seed không tự sửa. Chưa có phân tích lý do bằng LLM; trạng thái `auto` **chưa làm ảnh được `accepted`** vì thiếu Bước 9 |
+
+Chạy trong worker: `asyncio.to_thread` + timeout `job_timeout_s` (60 s), không phải `ProcessPoolExecutor`. Worker truyền hạn chót (`pipeline/deadline.py`) vào pipeline; pipeline kiểm tra trước tô tem, OCR, locator và Vision, quá hạn → `PipelineTimeout` → job lỗi `job_timeout` (còn lượt thì thử lại). Một lệnh OCR/Vision đang chạy dở vẫn phải chờ xong. Template tự học nạp bằng một truy vấn và cache trong worker, chỉ nạp lại khi số template / `updated_at` / số phiên bản đổi. OCR dùng một engine chung có khóa toàn cục nên các worker trong cùng tiến trình OCR **tuần tự** — chưa đổi vì onnxruntime đã dùng nhiều lõi cho mỗi lệnh; cần đo trước khi tách engine.
+
+`bbox` hiện là pixel `[x0, y0, x1, y1]` trên ảnh gốc (lệch hợp đồng tỉ lệ trong [API.md](API.md)) — chốt khi có cắt màn hình.
 
 ## 1. Nguyên tắc
 
