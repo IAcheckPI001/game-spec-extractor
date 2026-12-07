@@ -22,6 +22,9 @@ class PipelineOutput:
     final: dict[str, Any] | None = None
     text_lines: list[dict[str, Any]] | None = None
     profile_source: str | None = None
+    # ADR-019 (chạy bóng): Vision đọc mọi dòng + kết quả chấm đồng thuận; không đổi `decision`.
+    vision: dict[str, Any] | None = None
+    shadow: dict[str, Any] | None = None
 
 
 def _empty_field() -> dict[str, Any]:

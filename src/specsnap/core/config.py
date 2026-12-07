@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     # Cờ kiểm thử luồng chỉ-có-ảnh (ADR-015): không có nhãn → `match` chọn profile; lạ → Vision.
     match_select: bool = False
 
+    # Chấm tin cậy v1 chạy bóng (ADR-019): Vision đọc mọi dòng trên mọi ảnh (khi cổng Vision mở),
+    # chấm đồng thuận OCR template + Vision, chỉ ghi lại "lẽ ra tự duyệt"; quyết định không đổi.
+    confidence_shadow: bool = False
+
     # Giao diện kiểm thử tĩnh tại /ui (không chứa bí mật; người dùng tự nhập API key).
     enable_ui: bool = True
 

@@ -12,9 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from specsnap.core.config import Settings
 from specsnap.db.base import utcnow
 from specsnap.db.models import ExtractionJob, ExtractionResult, Organization, UsageEvent
-from specsnap.learning.service import LearnedTemplateCache
+from specsnap.learning.service import TemplateStoreCache
 from specsnap.pipeline.deadline import Deadline, PipelineTimeout
-from specsnap.pipeline.learned import LearnedTemplate
 from specsnap.pipeline.run import run_pipeline
 from specsnap.pipeline.stub import PipelineOutput
 from specsnap.pipeline.vision import VisionReader
@@ -46,7 +45,7 @@ class Worker:
         self._store = store
         self._stop = asyncio.Event()
         self._vision: VisionReader | None = None
-        self._learned = LearnedTemplateCache()
+        self._templates = TemplateStoreCache()
 
     def _vision_for(self, org_settings: dict[str, Any]) -> VisionReader | None:
         """Cổng gửi ảnh ra ngoài (ADR-013): công tắc tổng + API key + org không tắt."""
@@ -91,10 +90,9 @@ class Worker:
             org = await session.get(Organization, job.org_id)
             org_settings = org.settings if org is not None else {}
         vision = self._vision_for(org_settings)
-        learned: list[LearnedTemplate] = []
-        if self.settings.match_select:
-            async with self._sf() as session:
-                learned = await self._learned.get(session)
+        # Luôn nạp kho (có cache): kể cả job có nhãn cũng cần lớp đè seed (ADR-020).
+        async with self._sf() as session:
+            templates = await self._templates.get(session)
         try:
             image = await self._store.get(key)
             # Hạn chót chung cho cả thread: hết hạn thì pipeline tự dừng ở ranh giới bước kế
@@ -109,8 +107,11 @@ class Worker:
                         vision=vision,
                         sticker_mask=self.settings.sticker_mask,
                         match_select=self.settings.match_select,
-                        learned=learned,
+                        learned=templates.learned,
+                        seed_extra=templates.seed_fingerprints,
                         deadline=deadline,
+                        shadow=self.settings.confidence_shadow,
+                        template_info=templates.info,
                     )
                 ),
                 timeout=self.settings.job_timeout_s,
@@ -155,6 +156,8 @@ class Worker:
                     final=out.final,
                     text_lines=out.text_lines,
                     profile_source=out.profile_source,
+                    vision=out.vision,
+                    shadow=out.shadow,
                 )
             )
             if out.profile_source and out.profile_source.startswith("learned:"):

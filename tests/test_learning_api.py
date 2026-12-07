@@ -70,9 +70,9 @@ async def test_unknown_screen_learns_template_then_reinforces_to_auto(env: Env) 
     # Xử lý lại cùng ảnh bằng template vừa học: revision 2, số máy đọc == số đã xác nhận
     assert body["learning"]["reprocessed"] is True and body["revision"] == 2
     assert body["fields"]["in"]["value"] == 6980
-    # 4684.10: phần lẻ < .50 chưa phân biệt được truncate/round → giữ số lẻ + cờ, không tự chọn
-    assert body["fields"]["out"]["value"] == "4684.10"
-    assert "rounding_unknown" in body["fields"]["out"]["reasons"]
+    # 4684.10 → 4684: chưa rõ cắt hay làm tròn, nhưng chắc chắn bỏ phần lẻ (drop_fraction, ADR-020)
+    assert body["fields"]["out"]["value"] == 4684
+    assert "rounding_unknown" not in body["fields"]["out"]["reasons"]
     assert "reprocessed_after_learning" in body["fields"]["in"]["reasons"]
     assert body["screen"]["confirmation_required"] is True  # cần xác nhận lại kết quả mới
     assert any(c["check"] == "reprocessed" for c in body["checks"])
@@ -132,25 +132,33 @@ async def test_ambiguous_value_is_not_learned(env: Env) -> None:
     assert body["learning"]["outcome"] == "ambiguous"
 
 
-async def test_correction_failing_regression_is_conflict(env: Env) -> None:
+async def test_correction_failing_regression_splits_new_template(env: Env) -> None:
+    """ADR-018: rule mới mâu thuẫn mẫu cũ → ghi conflict cho template cũ, học template riêng."""
     org = await env.make_org()
     key = await env.make_key(org_id=org)
     job1 = await completed_job(env, org, screen("6980.00", "4684.10"), None)
     tpl_id = (await review(env, key, job1, {"values": {"in": 6980, "out": 4684}}))["learning"][
         "template_id"
     ]
-    # Ảnh cùng template nhưng nhãn dòng khác → quy tắc mới (neo "TOTAL IN") không giải thích mẫu cũ
+    # Khớp nhầm sang template đó nhưng nhãn dòng khác → rule mới (neo "TOTAL IN") không giải
+    # thích mẫu cũ → nhiều khả năng màn hình khác: không sửa template cũ.
     job2 = await completed_job(
         env, org, screen("100.00", "50.00", "TOTAL IN", "TOTAL OUT"), f"learned:{tpl_id}:1"
     )
     body = await review(env, key, job2, {"values": {"in": 100, "out": 50}})
-    assert body["learning"]["outcome"] == "conflict"
+    assert body["learning"]["outcome"] == "learned"
+    assert body["learning"]["reason"] == f"split_after_conflict:{tpl_id}"
+    assert body["learning"]["template_id"] != tpl_id
+    assert (body["fields"]["in"]["value"], body["fields"]["out"]["value"]) == (100, 50)
     async with env.sf() as s:
-        statuses = {x.job_id: x.status for x in (await s.execute(select(TemplateSample))).scalars()}
-    assert statuses[job2] == "conflict"
+        rows = (await s.execute(select(TemplateSample))).scalars().all()
+    assert {(x.template_id, x.status) for x in rows if x.job_id == job2} == {
+        (tpl_id, "conflict"),
+        (body["learning"]["template_id"], "corrected"),
+    }
 
 
-async def test_seed_template_confirm_counts_but_is_not_edited(env: Env) -> None:
+async def test_seed_template_confirm_counts_and_correction_forks(env: Env) -> None:
     org = await env.make_org()
     key = await env.make_key(org_id=org)
     job = await completed_job(env, org, screen("6980.00", "4684.10"), "seed:keno")
@@ -160,6 +168,11 @@ async def test_seed_template_confirm_counts_but_is_not_edited(env: Env) -> None:
         res.fields = {"in": {"value": 6980}, "out": {"value": 4684}}
         await s.commit()
     assert (await review(env, key, job, {"confirmed": True}))["learning"]["outcome"] == "reinforced"
+    # Sửa trên seed: seed không bị sửa, rule học được tách thành template học riêng (ADR-018)
     job2 = await completed_job(env, org, screen("6980.00", "4684.10"), "seed:keno")
     body = await review(env, key, job2, {"values": {"in": 6980, "out": 4684}})
-    assert body["learning"]["outcome"] == "recorded"
+    assert body["learning"]["outcome"] == "learned"
+    assert body["learning"]["reason"] == "forked_from_seed:keno"
+    listing = (await env.client.get("/v1/admin/templates", headers=env.auth(key))).json()
+    origins = {x["id"]: x["origin"] for x in listing["data"]}
+    assert origins[body["learning"]["template_id"]] == "learned"

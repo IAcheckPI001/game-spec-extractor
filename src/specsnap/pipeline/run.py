@@ -8,8 +8,9 @@ Vì vậy kết quả luôn là `needs_review` (không bao giờ tự `accepted`
 import json
 import logging
 import time
-from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from functools import cache
 from importlib import resources
 from typing import Any
@@ -20,13 +21,14 @@ from specsnap.pipeline import ocr, screen, stickers, stub
 from specsnap.pipeline.deadline import Deadline, check
 from specsnap.pipeline.fingerprint import Fingerprint, compute
 from specsnap.pipeline.generic_vision import GENERIC_VISION_PROFILE
-from specsnap.pipeline.learned import LearnedTemplate, lines_to_json
+from specsnap.pipeline.learned import LearnedTemplate, TemplateInfo, apply_overrides, lines_to_json
 from specsnap.pipeline.locators import REGISTRY
 from specsnap.pipeline.match import match
 from specsnap.pipeline.normalize import normalize
 from specsnap.pipeline.stub import PipelineOutput
 from specsnap.pipeline.textlines import TextLine, main_cluster
 from specsnap.pipeline.vision import VisionReader, VisionReading, verify_reads
+from specsnap.pipeline.vision_rows import VisionRows, score_shadow, shadow_check
 
 log = logging.getLogger(__name__)
 
@@ -68,7 +70,7 @@ def shadow_match(lines: list[TextLine], label_hint: str | None) -> dict[str, Any
     return {"check": "screen_match_shadow", "passed": agrees, "detail": detail}
 
 
-def _supported(profile: dict[str, Any]) -> bool:
+def supported(profile: dict[str, Any]) -> bool:
     fields = profile.get("fields", {})
     return all(fields.get(f, {}).get("locator") in REGISTRY for f in ("in", "out"))
 
@@ -196,20 +198,87 @@ def _sticker_step(image: bytes, img: Any, mode: str) -> tuple[bytes, list[dict[s
     return work, [{"check": "sticker_mask", "passed": True, "detail": detail}]
 
 
-def _select_profile(
+def _start_rows(image: bytes, vision: VisionReader | None) -> "Future[VisionRows] | None":
+    """Gọi Vision đọc mọi dòng (ADR-019) song song với OCR; reader không hỗ trợ → None."""
+    read_rows = getattr(vision, "read_rows", None)
+    if read_rows is None:
+        return None
+    pool = ThreadPoolExecutor(max_workers=1)
+    fut: Future[VisionRows] = pool.submit(read_rows, image)
+    pool.shutdown(wait=False)
+    return fut
+
+
+def _finish_shadow(
+    out: PipelineOutput,
+    fut: "Future[VisionRows] | None",
+    deadline: Deadline | None,
+    *,
+    ocr_fields: dict[str, dict[str, Any]] | None,
+    source: str | None,
+    info: Mapping[str, TemplateInfo] | None,
+    lines: list[TextLine],
+) -> None:
+    """Chấm đồng thuận chạy bóng, gắn vào `out` (vision, shadow, check). Không bao giờ làm hỏng
+    job và không đổi `decision`: Vision lỗi/quá hạn → chỉ ghi lại."""
+    vr: VisionRows | None = None
+    error: str | None = None
+    if fut is None:
+        error = "reader_unsupported"
+    else:
+        wait = 60.0 if deadline is None else max(deadline.remaining() - 2.0, 0.1)
+        try:
+            vr = fut.result(timeout=wait)
+        except FutureTimeout:
+            error = "timeout"
+        except Exception as exc:  # noqa: BLE001 — chạy bóng không được làm hỏng job
+            error = type(exc).__name__
+            log.warning("vision read_rows lỗi: %r", exc)
+    ti = (info or {}).get(source or "")
+    shadow = score_shadow(
+        ocr_fields=ocr_fields,
+        vr=vr,
+        spec=ti.vision_spec if ti else None,
+        template_source=source if source and source != "generic" else None,
+        template_status=ti.status if ti else None,
+        ocr_texts=[t.text for t in lines],
+        vision_error=error,
+    )
+    log.info("confidence_shadow %s", shadow_check(shadow)["detail"])
+    out.vision = vr.to_json() if vr is not None else None
+    out.shadow = shadow
+    out.checks = [*out.checks, shadow_check(shadow)]
+
+
+BENIGN_REASONS = frozenset({"rounding_unknown"})  # cờ không làm mất "trích sạch"
+
+
+def clean_extraction(fields: dict[str, dict[str, Any]]) -> bool:
+    """Rule cho ra cả IN và OUT, không cờ locator/định dạng, hai ô khác nhau (ADR-018)."""
+    for f in fields.values():
+        if f.get("value") is None or set(f.get("reasons", [])) - BENIGN_REASONS:
+            return False
+    return fields["in"].get("bbox") != fields["out"].get("bbox")
+
+
+def select_profile(
     lines: list[TextLine],
     vision: VisionReader | None,
     learned: Sequence[LearnedTemplate] = (),
+    seed_extra: Mapping[str, Sequence[Fingerprint]] | None = None,
 ) -> tuple[dict[str, Any] | None, list[str], list[dict[str, Any]], str | None]:
     """Luồng chỉ-có-ảnh (ADR-015): chọn profile bằng `match`; lạ → Vision tổng quát.
 
-    Kho so khớp = template seed + template tự học (ADR-010). Trả (profile | None, lý do gắn vào
-    trường, checks, nguồn profile). None = không xử lý được (cổng Vision đóng).
+    Kho so khớp = template seed (dấu vân tay đóng gói + `seed_extra` từ mẫu đã xác nhận) + template
+    tự học, mỗi template nhiều dấu vân tay (ADR-018). Trả (profile | None, lý do gắn vào trường,
+    checks, nguồn profile). None = không xử lý được (cổng Vision đóng).
     """
-    store = dict(load_fingerprint_store())
+    store: dict[str, list[Fingerprint]] = {k: list(v) for k, v in load_fingerprint_store().items()}
+    for k, extra in (seed_extra or {}).items():
+        store.setdefault(k, []).extend(extra)
     by_key = {t.key: t for t in learned}
     for t in learned:
-        store[t.key] = [t.fingerprint]
+        store[t.key] = list(t.fingerprints)
     res = match(compute(lines), store)
     detail = (
         f"template={res.template} reason={res.reason} score={res.score:.2f} "
@@ -222,7 +291,7 @@ def _select_profile(
         if lt is not None:
             return lt.profile(), ["screen_auto_matched"], [ok], lt.key
         p = load_profile(res.template)
-        if p is not None and (_supported(p) or ("vision" in p and vision is not None)):
+        if p is not None and (supported(p) or ("vision" in p and vision is not None)):
             return p, ["screen_auto_matched"], [ok], f"seed:{res.template}"
         detail += "; template không dùng được (chưa có profile/locator hoặc cổng Vision đóng)"
     check = {"check": "screen_match", "passed": False, "detail": detail}
@@ -244,7 +313,10 @@ def run_pipeline(
     sticker_mask: str = "off",
     match_select: bool = False,
     learned: Sequence[LearnedTemplate] = (),
+    seed_extra: Mapping[str, Sequence[Fingerprint]] | None = None,
     deadline: Deadline | None = None,
+    shadow: bool = False,
+    template_info: Mapping[str, TemplateInfo] | None = None,
 ) -> PipelineOutput:
     """`vision`: reader đã qua cổng allow_external_llm (do worker quyết định); None = không gọi.
 
@@ -253,14 +325,16 @@ def run_pipeline(
     `sticker_mask`: cờ kiểm thử off|shadow|on (xem `_sticker_step`).
     `match_select`: cờ kiểm thử luồng chỉ-có-ảnh (ADR-015) — không có profile từ nhãn thì để
     `match` chọn; màn hình lạ → Vision tổng quát nếu cổng mở.
+    `shadow`: chấm tin cậy chạy bóng (ADR-019) — Vision đọc mọi dòng song song với OCR, chấm đồng
+    thuận với OCR template theo `template_info`; chỉ ghi lại, không đổi quyết định.
     """
     profile = load_profile(label_hint) if label_hint else None
     selecting = profile is None and match_select
     if not ocr.available() or (profile is None and not selecting):
         return stub.run_pipeline(image, label_hint)
     if profile is not None:
-        use_vision = not _supported(profile) and "vision" in profile
-        if not _supported(profile) and not (use_vision and vision is not None):
+        use_vision = not supported(profile) and "vision" in profile
+        if not supported(profile) and not (use_vision and vision is not None):
             out = stub.run_pipeline(image, label_hint)
             if use_vision:
                 out.checks.append(
@@ -285,6 +359,7 @@ def run_pipeline(
         return out
     check(deadline, "sticker_mask")
     work, sticker_checks = _sticker_step(image, img, sticker_mask)
+    rows_fut = _start_rows(work, vision) if shadow and vision is not None else None
     check(deadline, "ocr")
     lines, dropped = main_cluster(ocr.read_text_lines(work))
     t_ocr = time.perf_counter()
@@ -295,29 +370,36 @@ def run_pipeline(
     source: str | None = f"seed:{label_hint}" if profile is not None else None
     json_lines = lines_to_json(lines)
     if selecting:
-        chosen, auto_reasons, sel_checks, source = _select_profile(lines, vision, learned)
+        chosen, auto_reasons, sel_checks, source = select_profile(
+            lines, vision, learned, seed_extra
+        )
         extra_checks += sel_checks
         if chosen is None:
             out = stub.run_pipeline(image, label_hint)
             out.checks += extra_checks
             out.quality = quality.as_dict() if quality else {}
             out.text_lines = json_lines  # người dùng vẫn sửa được → học template mới
-            return out
+            return out  # cổng Vision đóng → không có Vision để chạy bóng
         profile = chosen
     assert profile is not None
-    use_vision = not _supported(profile) and "vision" in profile
+    if source and source.startswith("seed:"):
+        ti = (template_info or {}).get(source)
+        profile = apply_overrides(profile, ti.overrides if ti else None)
+    use_vision = not supported(profile) and "vision" in profile
+    ocr_fields: dict[str, dict[str, Any]] | None = None
     if use_vision and vision is not None:
         fields, candidates, vchecks = vision_fields(work, lines, profile, vision, deadline)
         extra_checks += vchecks
     else:
         fields = extract_fields(lines, profile)
+        ocr_fields = {k: dict(v) for k, v in fields.items()}
     for f in fields.values():
         f["status"] = "needs_review" if f["status"] != "unreadable" else "unreadable"
         f["reasons"] += auto_reasons + ["pipeline_v1_unscored"]
         if "screen_not_cropped" not in f["reasons"]:
             f["reasons"].append("screen_not_cropped")
     # ADR-012: chưa cắt màn hình; chữ lẻ ở xa cụm chính đã bị loại trước locator.
-    return PipelineOutput(
+    out = PipelineOutput(
         decision="needs_review",
         fields=fields,
         quality=quality.as_dict() if quality else {},
@@ -344,3 +426,18 @@ def run_pipeline(
         text_lines=json_lines,
         profile_source=source,
     )
+    if shadow and vision is not None:
+        _finish_shadow(
+            out,
+            rows_fut,
+            deadline,
+            ocr_fields=ocr_fields,
+            source=source,
+            info=template_info,
+            lines=lines,
+        )
+        out.timings_ms = {
+            **(out.timings_ms or {}),
+            "total": round((time.perf_counter() - t0) * 1000),
+        }
+    return out

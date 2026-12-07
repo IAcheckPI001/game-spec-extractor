@@ -36,7 +36,11 @@ def normalize(
     unit: str,
     rounding: str,
 ) -> Normalized:
-    """raw → value. `rounding`: none | truncate | round_half_up | unknown | TBD."""
+    """raw → value. `rounding`: none | truncate | round_half_up | drop_fraction | unknown | TBD.
+
+    `drop_fraction` (ADR-020): đã biết phải bỏ phần lẻ nhưng chưa biết hướng — phần lẻ < .50 thì
+    cắt hay làm tròn đều ra cùng số nên trả số nguyên; ≥ .50 thì giữ số lẻ + `rounding_unknown`.
+    """
     cleaned = clean_numeric(raw)
     if not re.fullmatch(raw_format, cleaned):
         return Normalized(None, raw, ["raw_format_mismatch"])
@@ -50,6 +54,12 @@ def normalize(
             value = value.to_integral_value(rounding=ROUND_DOWN)
         elif rounding == "round_half_up":
             value = value.to_integral_value(rounding=ROUND_HALF_UP)
+        elif rounding == "drop_fraction":
+            down = value.to_integral_value(rounding=ROUND_DOWN)
+            if down == value.to_integral_value(rounding=ROUND_HALF_UP):
+                value = down
+            else:
+                reasons.append("rounding_unknown")
         elif rounding in ("unknown", "TBD"):
             # Không tự chọn cách làm tròn: giữ nguyên số lẻ và buộc duyệt tay.
             reasons.append("rounding_unknown")

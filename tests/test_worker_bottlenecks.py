@@ -9,7 +9,7 @@ import pytest
 
 from specsnap.db.models import ScreenTemplate, TemplateVersion
 from specsnap.learning import service
-from specsnap.learning.service import LearnedTemplateCache, load_learned_templates
+from specsnap.learning.service import TemplateStoreCache, load_templates
 from specsnap.pipeline import ocr
 from specsnap.pipeline import run as run_mod
 from specsnap.pipeline.deadline import Deadline, PipelineTimeout
@@ -81,7 +81,7 @@ def _fp() -> dict[str, object]:
 SPEC = {"fields": {"in": {"locator": "row_anchor"}, "out": {"locator": "row_anchor"}}}
 
 
-async def test_load_learned_templates_takes_latest_active_version(make_env: MakeEnv) -> None:
+async def test_load_templates_takes_latest_active_version(make_env: MakeEnv) -> None:
     env = await make_env(run_worker=False)
     async with env.sf() as s, s.begin():
         s.add_all(
@@ -101,8 +101,9 @@ async def test_load_learned_templates_takes_latest_active_version(make_env: Make
             ]
         )
     async with env.sf() as s:
-        got = await load_learned_templates(s)
-    assert [(t.id, t.version) for t in got] == [("tpl_a", 2)]
+        got = await load_templates(s)
+    assert [(t.id, t.version) for t in got.learned] == [("tpl_a", 2)]
+    assert len(got.learned[0].fingerprints) == 1  # chưa có mẫu → chỉ dấu vân tay lúc tạo
 
 
 async def test_cache_reloads_only_when_store_changes(
@@ -110,18 +111,18 @@ async def test_cache_reloads_only_when_store_changes(
 ) -> None:
     env = await make_env(run_worker=False)
     loads = 0
-    real = service.load_learned_templates
+    real = service.load_templates
 
     async def counting(session):  # type: ignore[no-untyped-def]
         nonlocal loads
         loads += 1
         return await real(session)
 
-    monkeypatch.setattr(service, "load_learned_templates", counting)
-    cache = LearnedTemplateCache()
+    monkeypatch.setattr(service, "load_templates", counting)
+    cache = TemplateStoreCache()
     async with env.sf() as s:
-        assert await cache.get(s) == []
-        assert await cache.get(s) == []
+        assert (await cache.get(s)).learned == ()
+        assert (await cache.get(s)).learned == ()
     assert loads == 1
 
     async with env.sf() as s, s.begin():
@@ -129,14 +130,14 @@ async def test_cache_reloads_only_when_store_changes(
         await s.flush()
         s.add(TemplateVersion(template_id="tpl_a", version=1, spec=SPEC))
     async with env.sf() as s:
-        assert [t.version for t in await cache.get(s)] == [1]
-        assert [t.version for t in await cache.get(s)] == [1]
+        assert [t.version for t in (await cache.get(s)).learned] == [1]
+        assert [t.version for t in (await cache.get(s)).learned] == [1]
     assert loads == 2
 
     async with env.sf() as s, s.begin():  # phiên bản mới → nạp lại
         s.add(TemplateVersion(template_id="tpl_a", version=2, spec=SPEC))
     async with env.sf() as s:
-        assert [t.version for t in await cache.get(s)] == [2]
+        assert [t.version for t in (await cache.get(s)).learned] == [2]
     assert loads == 3
 
     async with env.sf() as s, s.begin():  # đổi trạng thái → nạp lại
@@ -144,5 +145,5 @@ async def test_cache_reloads_only_when_store_changes(
         assert tpl is not None
         tpl.status = "disabled"
     async with env.sf() as s:
-        assert await cache.get(s) == []
+        assert (await cache.get(s)).learned == ()
     assert loads == 4

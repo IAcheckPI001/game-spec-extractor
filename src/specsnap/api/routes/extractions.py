@@ -19,7 +19,7 @@ from specsnap.core.ids import new_id
 from specsnap.core.images import detect_image
 from specsnap.db.base import utcnow
 from specsnap.db.models import ExtractionJob, ExtractionResult, Review, ScreenTemplate
-from specsnap.learning.service import learn_from_review
+from specsnap.learning.service import CellError, check_cells, learn_from_review
 
 router = APIRouter(prefix="/v1/extractions", tags=["extractions"])
 
@@ -347,6 +347,8 @@ async def cancel_extraction(
 class ReviewBody(BaseModel):
     confirmed: bool | None = None
     values: dict[str, float] | None = None
+    # ADR-017: ô người dùng chọn khi số khớp nhiều ô — chỉ số dòng trong `text_lines` của job
+    cells: dict[str, int] | None = None
     reviewer: str | None = None
     note: str | None = None
 
@@ -378,6 +380,13 @@ async def review_extraction(
         if any(v is None for v in current.values()):
             raise invalid_param("Không có kết quả để xác nhận; hãy gửi 'values'", "confirmed")
         values, kind = current, "confirm"
+    cells = body.cells or {}
+    if set(cells) - {"in", "out"}:
+        raise invalid_param("cells chỉ nhận khóa 'in' và 'out'", "cells")
+    try:
+        check_cells(result, values, cells)
+    except CellError as exc:
+        raise invalid_param(str(exc), f"cells.{exc.field}") from exc
 
     review = Review(
         id=new_id("rev"),
@@ -391,7 +400,7 @@ async def review_extraction(
     session.add(review)
     result.final = {"in": values["in"], "out": values["out"], "source": "human"}
     job.confirmation_required = False
-    learning = await learn_from_review(session, job, result, values, kind)
+    learning = await learn_from_review(session, job, result, values, kind, cells)
     review.learning_outcome = learning["outcome"]
     await session.commit()
     data = await _load(session, job)

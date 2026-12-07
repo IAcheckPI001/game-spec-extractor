@@ -23,6 +23,7 @@ class Candidate:
     unit: str  # dollar | cent
     fits: set[str]  # exact | truncate | round_half_up (sau khi quy đổi đơn vị)
     value: Decimal  # giá trị sau quy đổi đơn vị
+    line: int = -1  # chỉ số dòng trong `text_lines` chứa ô (ADR-017: người dùng chọn ô)
 
 
 @dataclass
@@ -34,20 +35,26 @@ class Localized:
     candidates: list[Candidate]
 
 
-def numeric_cells(lines: list[TextLine]) -> list[tuple[TextLine, Decimal]]:
-    out: list[tuple[TextLine, Decimal]] = []
-    for t in lines:
+def numeric_cells(lines: list[TextLine]) -> list[tuple[TextLine, Decimal, int]]:
+    """(ô, giá trị đọc được, chỉ số dòng gốc trong `lines`)."""
+    out: list[tuple[TextLine, Decimal, int]] = []
+    for i, t in enumerate(lines):
         for c in _value_cells([t]):
             s = clean_numeric(c.text)
             if _PLAIN.fullmatch(s):
-                out.append((c, Decimal(s)))
+                out.append((c, Decimal(s), i))
     return out
 
 
-def localize(lines: list[TextLine], truth: int | float | str | Decimal) -> Localized:
+def localize(
+    lines: list[TextLine], truth: int | float | str | Decimal, line: int | None = None
+) -> Localized:
+    """`line`: chỉ xét ô thuộc dòng này (người dùng đã chọn ô — ADR-017)."""
     want = Decimal(str(truth))
     cands: list[Candidate] = []
-    for cell, raw_value in numeric_cells(lines):
+    for cell, raw_value, idx in numeric_cells(lines):
+        if line is not None and idx != line:
+            continue
         for unit, div in _UNITS:
             value = raw_value / div
             fits: set[str] = set()
@@ -59,7 +66,7 @@ def localize(lines: list[TextLine], truth: int | float | str | Decimal) -> Local
                 if value.to_integral_value(rounding=ROUND_HALF_UP) == want:
                     fits.add("round_half_up")
             if fits:
-                cands.append(Candidate(cell, unit, fits, value))
+                cands.append(Candidate(cell, unit, fits, value, idx))
     if not cands:
         return Localized("none", None, "dollar", "unknown", [])
     if len(cands) > 1:
@@ -78,4 +85,6 @@ def _rounding_evidence(c: Candidate) -> str:
         return "truncate"
     if partial == {"round_half_up"}:
         return "round_half_up"
-    return "unknown"  # cả hai cùng khớp (phần lẻ < .50) → chưa phân biệt được (ADR-010 mục 6)
+    # Cả hai cùng khớp (phần lẻ < .50): chưa rõ hướng nhưng chắc chắn bỏ phần lẻ → `drop_fraction`
+    # (ảnh sau có phần lẻ ≥ .50 vẫn giữ số lẻ + cờ cho tới khi có bằng chứng — ADR-020).
+    return "drop_fraction"

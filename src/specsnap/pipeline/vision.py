@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 from specsnap.pipeline.normalize import normalize
+from specsnap.pipeline.vision_rows import ROWS_PROMPT, ROWS_SYSTEM, VisionRows
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +42,12 @@ class VisionReader(Protocol):
     def read(
         self, image: bytes, instructions: str, *, variant: str = "original"
     ) -> VisionReading: ...
+
+
+class RowsReader(Protocol):
+    """Reader có thêm `read_rows` (ADR-019). Reader giả trong test có thể không có."""
+
+    def read_rows(self, image: bytes) -> VisionRows: ...
 
 
 def prepare_image(image: bytes, variant: str = "original") -> tuple[bytes, str]:
@@ -88,7 +95,9 @@ class AnthropicVisionReader:
         self._client = anthropic.Anthropic(api_key=api_key, timeout=timeout_s, max_retries=1)
         self._model = model
 
-    def read(self, image: bytes, instructions: str, *, variant: str = "original") -> VisionReading:
+    def _ask(
+        self, image: bytes, system: str, instructions: str, variant: str, max_tokens: int
+    ) -> dict[str, Any]:
         data, media = prepare_image(image, variant)
         content: list[dict[str, Any]] = [
             {
@@ -103,20 +112,28 @@ class AnthropicVisionReader:
         ]
         resp = self._client.messages.create(
             model=self._model,
-            max_tokens=2000,  # 300 từng làm phản hồi rỗng (stop_reason=max_tokens) với bill/keno
-            system=SYSTEM,
+            max_tokens=max_tokens,
+            system=system,
             messages=cast(Any, [{"role": "user", "content": content}]),
         )
         text = "".join(getattr(b, "text", "") for b in resp.content)
         if not text.strip():
             raise ValueError(f"phản hồi rỗng (stop_reason={resp.stop_reason})")
-        obj = parse_json_object(text)
+        return parse_json_object(text)
+
+    def read(self, image: bytes, instructions: str, *, variant: str = "original") -> VisionReading:
+        # 300 token từng làm phản hồi rỗng (stop_reason=max_tokens) với bill/keno
+        obj = self._ask(image, SYSTEM, instructions, variant, 2000)
         return VisionReading(
             _as_raw(obj.get("in_raw")),
             _as_raw(obj.get("out_raw")),
             variant,
             _as_raw(obj.get("notes")),
         )
+
+    def read_rows(self, image: bytes) -> VisionRows:
+        """Mọi số trên màn hình kèm tên dòng/cột + đoán thẳng IN/OUT (ADR-019, chạy bóng)."""
+        return VisionRows.from_json(self._ask(image, ROWS_SYSTEM, ROWS_PROMPT, "original", 4000))
 
 
 # ---------- Lớp B: kiểm chứng cục bộ ----------

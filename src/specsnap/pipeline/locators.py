@@ -14,6 +14,8 @@ from specsnap.pipeline.textlines import TextLine, compact, group_rows
 NUMERIC = re.compile(r"[\d$.,OIlSB]*\d[\d.,]*|N/A")
 ANCHOR_MIN = 0.85
 AMBIGUOUS_GAP = 0.05
+FULL_MIN = 0.85  # ADR-017: khớp "trọn nhãn" (toàn bộ nhãn dòng, không chỉ chuỗi con)
+FULL_GAP = 0.10  # dòng khớp trọn nhãn phải hơn đối thủ ít nhất mức này mới thắng
 
 
 @dataclass
@@ -59,6 +61,25 @@ def _row_score(row: list[TextLine], anchors: list[str]) -> float:
     return max((partial_ratio(compact(a), label) for a in anchors), default=0.0)
 
 
+def _full_score(row: list[TextLine], anchors: list[str]) -> float:
+    """Độ khớp trên TOÀN BỘ nhãn dòng: `TOTAL IN` vs dòng `TOTAL IN COIN` = 0.78 (ADR-017)."""
+    label = _label_part(row)
+    if not label:
+        return 0.0
+    return max((SequenceMatcher(None, compact(a), label).ratio() for a in anchors), default=0.0)
+
+
+def _excluded(row: list[TextLine], anchors: list[str], excludes: list[str], score: float) -> bool:
+    """Dòng thuộc `exclude_rows`: khớp loại trừ tốt hơn hẳn, hoặc ngang điểm chuỗi con nhưng nhãn
+    dòng giống cụm loại trừ hơn giống neo (`TOTAL IN COIN` với neo `TOTAL IN`) — ADR-017."""
+    if not excludes:
+        return False
+    ex = _row_score(row, excludes)
+    if ex > score:
+        return True
+    return ex >= ANCHOR_MIN and _full_score(row, excludes) > _full_score(row, anchors)
+
+
 EMBEDDED = re.compile(r"[:：]\s*([0-9Oo][\d.,]*)")
 
 
@@ -80,26 +101,31 @@ def _value_cells(row: list[TextLine]) -> list[TextLine]:
 def row_anchor(lines: list[TextLine], spec: dict[str, Any]) -> Located:
     anchors: list[str] = spec["row_anchor"]
     excludes: list[str] = spec.get("exclude_rows", [])
-    scored: list[tuple[float, list[TextLine]]] = []
+    scored: list[tuple[float, float, list[TextLine]]] = []
     for row in group_rows(lines):
         score = _row_score(row, anchors)
         if score < ANCHOR_MIN:
             continue
-        if excludes and _row_score(row, excludes) > score:
+        if _excluded(row, anchors, excludes, score):
             continue
         if _value_cells(row):
-            scored.append((score, row))
+            scored.append((score, _full_score(row, anchors), row))
     if not scored:
         return Located(None, 0.0, reasons=["field_not_found"])
-    scored.sort(key=lambda s: -s[0])
+    scored.sort(key=lambda s: (-s[0], -s[1]))
     reasons: list[str] = []
-    if len(scored) > 1 and scored[0][0] - scored[1][0] < AMBIGUOUS_GAP:
-        # Hai hàng khớp ngang nhau: chỉ chấp nhận nếu cùng giá trị, còn lại cần duyệt.
-        a = _value_cells(scored[0][1])[-1].text
-        b = _value_cells(scored[1][1])[-1].text
-        if a != b:
+    contenders = [s for s in scored if scored[0][0] - s[0] < AMBIGUOUS_GAP]
+    pick = scored[0]
+    if len(contenders) > 1:
+        # Nhiều hàng khớp ngang nhau. Dòng khớp TRỌN nhãn rõ rệt thắng (ADR-017); còn lại giữ
+        # hàng điểm cao nhất và chỉ chấp nhận nếu cùng giá trị với hàng kế, khác thì cần duyệt.
+        best = max(contenders, key=lambda s: s[1])
+        runner = max(s[1] for s in contenders if s is not best)
+        if best[1] >= FULL_MIN and best[1] - runner >= FULL_GAP:
+            pick = best
+        elif _value_cells(contenders[0][2])[-1].text != _value_cells(contenders[1][2])[-1].text:
             reasons.append("ambiguous_row")
-    score, row = scored[0]
+    score, _, row = pick
     cell = _value_cells(row)[-1]  # ô số ngoài cùng bên phải
     if _has_foreign_label(row, cell, anchors):
         # Dòng chữ lạ nằm giữa cùng "hàng" với nhãn: có thể ô số thuộc hàng liền kề

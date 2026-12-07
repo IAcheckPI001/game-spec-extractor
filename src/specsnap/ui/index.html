@@ -40,6 +40,15 @@ select,input[type=text],input[type=password]{height:34px;border:1px solid var(--
 .thumb .zi{right:6px}.thumb .nb{left:6px}
 .bb{position:absolute;border:2px solid;pointer-events:none;box-sizing:border-box}
 .bb.in{border-color:var(--in)}.bb.out{border-color:var(--out)}
+.cb{position:absolute;border:2px dashed;cursor:pointer;box-sizing:border-box;border-radius:3px}
+.cb.in{border-color:var(--in)}.cb.out{border-color:var(--out)}
+.cb.sel{border-style:solid;background:rgba(255,255,255,.18)}
+.cb span{position:absolute;left:calc(100% + 4px);top:50%;transform:translateY(-50%);font-size:11px;white-space:nowrap;background:rgba(0,0,0,.7);color:#fff;padding:0 4px;border-radius:4px;pointer-events:none}
+.pk{font-size:12px;margin-top:6px;border-top:1px dashed var(--border-strong);padding-top:6px}
+.pk .pt{color:var(--warn);margin-bottom:4px;line-height:1.4}
+.pk .pf{color:var(--muted);margin:4px 0 2px}
+.act .pk button{height:auto;min-height:30px;text-align:left;white-space:normal;padding:4px 8px;font-size:12px;line-height:1.3}
+.act .pk button.sel{border-color:var(--accent);background:var(--accent-bg);color:var(--accent)}
 .cap{font-size:12px;color:var(--faint);margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .cap .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px}
 .tag{font-size:11px;padding:1px 6px;border-radius:6px;background:var(--neutral);color:var(--muted)}
@@ -71,7 +80,7 @@ select,input[type=text],input[type=password]{height:34px;border:1px solid var(--
 .stage{position:absolute;left:0;top:0;transform-origin:0 0}
 .stage.anim{transition:transform .35s ease}
 .stage img{display:block;width:100%;height:100%;user-select:none;-webkit-user-drag:none}
-.lbf{display:grid;grid-template-columns:1fr 1fr 140px;gap:12px;margin-top:10px;align-items:end}
+.lbf{display:grid;grid-template-columns:1fr 1fr 140px;gap:12px;margin-top:10px;align-items:start}
 .zl{font-size:12px;color:var(--faint);margin-left:auto}
 .pager{display:flex;justify-content:center;align-items:center;gap:4px;margin:16px 0 4px}
 .pager button{min-width:34px;padding:0 8px}
@@ -155,13 +164,18 @@ const REASONS = {
 const OUTCOME = {
   reinforced: ['ok', 'Đã củng cố mẫu.'],
   learned: ['ok', 'Đã học: template được tạo/cập nhật.'],
+  linked: ['ok', 'Đã nhận ra loại màn hình đã học: mẫu được gắn vào template đó.'],
   recorded: ['ok', 'Đã ghi nhận (template seed không tự sửa).'],
   unlocalized: ['warn', 'Số không khớp ô nào OCR đọc được: đã lưu kết quả nhưng không dùng để học.'],
-  ambiguous: ['warn', 'Số khớp nhiều ô: không dùng để học.'],
-  conflict: ['warn', 'Mâu thuẫn với mẫu đã xác nhận: cần người nội bộ xem.']
+  ambiguous: ['warn', 'Số khớp nhiều ô: chưa học được. Chọn ô đúng bên dưới để hệ thống học.'],
+  conflict: ['warn', 'Mâu thuẫn với mẫu đã xác nhận: cần người nội bộ xem.'],
+  rounding_conflict: ['warn', 'Cách làm tròn trái với cách loại màn hình này đã chốt: chưa đổi, cần người nội bộ xem.'],
+  rounding_pending: ['ok', 'Đã ghi nhận cách làm tròn, chưa đủ bằng chứng để đổi.']
 };
 const state = { items: [], total: 0, page: 1, label: 'all', status: 'all', labels: [] };
 const drafts = new Map(), editing = new Set(), notes = new Map(), errs = new Map(), imgs = new Map();
+/* ADR-017: khi review trả `ambiguous` kèm ứng viên → id → { values, cands: {in?, out?}, sel: {in?, out?} } */
+const picks = new Map();
 let lbId = null, polling = false, loadSeq = 0;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -231,11 +245,23 @@ function fieldHtml(e, f) {
     `<input type="text" data-id="${e.id}" data-f="${f}" class="${fieldCls(e, f)}"${isLocked(e) ? ' readonly' : ''} placeholder="Nhập số" value="${esc(draftVal(e, f))}" inputmode="decimal" autocomplete="off" aria-label="Giá trị ${k}">` +
     hintHtml(e, f) + '</div>';
 }
+/* Chọn ô khi mơ hồ (ADR-017): danh sách ứng viên dạng nút (dùng được không cần ảnh) + khung trên ảnh. */
+const candLabel = c => `${c.row || '(không có nhãn)'} · ${c.text}${c.units.includes('cent') ? ' ÷100' : ''}`;
+function pickHtml(e) {
+  const p = picks.get(e.id); if (!p) return '';
+  const fs = ['in', 'out'].filter(f => p.cands[f]);
+  const ready = fs.every(f => p.sel[f] != null);
+  return `<div class="pk"><div class="pt">Số khớp nhiều ô. Chọn ô đúng (bấm nút hoặc bấm khung trên ảnh):</div>` +
+    fs.map(f => `<div class="pf">Ô ${f.toUpperCase()} = ${esc(p.values[f])}</div>` + p.cands[f].map(c =>
+      `<button data-pick="${e.id}" data-f="${f}" data-line="${c.line}" class="${p.sel[f] === c.line ? 'sel' : ''}">${esc(candLabel(c))}</button>`).join('')).join('') +
+    `<button class="go" data-pickgo="${e.id}"${ready ? '' : ' disabled'}>Học với ô đã chọn</button>` +
+    `<button data-open="${e.id}">Xem trên ảnh</button><button data-pickx="${e.id}">Bỏ qua</button></div>`;
+}
 function actHtml(e) {
   if (e.status === 'queued' || e.status === 'processing') return `<span class="chip c-run">${e.status === 'queued' ? 'Đang chờ' : 'Đang trích xuất…'}</span>`;
   if (e.status === 'failed') return `<span class="chip c-bad">Lỗi xử lý</span><div class="rs">${esc(e.error?.message || e.error?.code || '')}</div>`;
   if (e.status === 'canceled') return '<span class="chip c-run">Đã hủy</span>';
-  const n = notes.get(e.id), note = n ? `<div class="note n-${n.k}">${esc(n.t)}</div>` : '';
+  const n = notes.get(e.id), note = (n ? `<div class="note n-${n.k}">${esc(n.t)}</div>` : '') + pickHtml(e);
   if (isLocked(e)) {
     return `<button class="ok" tabindex="-1">✓ Đã duyệt</button><div class="sub">${e.review.status === 'done' ? 'Đã xác nhận' : 'Tự duyệt'}</div>` +
       `<button data-edit="${e.id}">Chỉnh sửa</button>${note}`;
@@ -402,7 +428,15 @@ document.addEventListener('input', ev => {
 document.addEventListener('keydown', ev => {
   const t = ev.target; if (ev.key === 'Enter' && t.dataset && t.dataset.id && t.dataset.f && !t.readOnly) confirmRow(t.dataset.id);
 });
+function selectCell(id, f, line) {
+  const p = picks.get(id); if (!p) return;
+  p.sel[f] = p.sel[f] === line ? undefined : line;
+  syncCopies(id); if (lbId === id) paintPickBoxes();
+}
 document.addEventListener('click', ev => {
+  const pk = ev.target.closest('[data-pick]'); if (pk) { selectCell(pk.dataset.pick, pk.dataset.f, +pk.dataset.line); return; }
+  const pg = ev.target.closest('[data-pickgo]'); if (pg) { submitPick(pg.dataset.pickgo); return; }
+  const px = ev.target.closest('[data-pickx]'); if (px) { picks.delete(px.dataset.pickx); syncCopies(px.dataset.pickx); if (lbId === px.dataset.pickx) paintPickBoxes(); return; }
   const ok = ev.target.closest('[data-ok]'); if (ok) { confirmRow(ok.dataset.ok); return; }
   const ed = ev.target.closest('[data-edit]'); if (ed) { editing.add(ed.dataset.edit); notes.delete(ed.dataset.edit); syncCopies(ed.dataset.edit); return; }
   const ca = ev.target.closest('[data-cancel]'); if (ca) { drafts.delete(ca.dataset.cancel); errs.delete(ca.dataset.cancel); editing.delete(ca.dataset.cancel); syncCopies(ca.dataset.cancel); return; }
@@ -418,19 +452,36 @@ async function confirmRow(id) {
   const machine = f => { const v = fv(e, f)?.value; return v == null ? null : Number(v); };
   const same = machine('in') !== null && machine('out') !== null && Number(d.in) === machine('in') && Number(d.out) === machine('out');
   const body = same ? { confirmed: true, reviewer: 'test-ui' } : { values: { in: Number(d.in), out: Number(d.out) }, reviewer: 'test-ui' };
+  picks.delete(id);
+  await sendReview(id, body, { in: Number(d.in), out: Number(d.out) });
+}
+async function submitPick(id) {
+  const p = picks.get(id); if (!p) return;
+  const cells = {}; for (const f of ['in', 'out']) if (p.sel[f] != null) cells[f] = p.sel[f];
+  await sendReview(id, { values: p.values, cells, reviewer: 'test-ui' }, p.values);
+}
+async function sendReview(id, body, values) {
   notes.set(id, { k: 'ok', t: 'Đang gửi…' }); syncCopies(id);
   try {
     const res = await json(`/v1/extractions/${id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const learning = res.learning; delete res.learning;
     const i = state.items.findIndex(x => x.id === id); if (i >= 0) state.items[i] = res;
     drafts.delete(id); editing.delete(id);
+    if (learning?.outcome === 'ambiguous' && learning.candidates) picks.set(id, { values, cands: learning.candidates, sel: {} });
+    else picks.delete(id);
     const o = OUTCOME[learning?.outcome] || ['ok', 'Đã lưu.'];
-    notes.set(id, { k: o[0], t: o[1] });
+    const why = String(learning?.reason || '');
+    const extra = why.startsWith('forked_from_seed') ? ' Template mẫu nhận nhầm/trả sai: đã tách template học riêng.'
+      : why.startsWith('split_after_conflict') ? ' Ảnh khác với mẫu cũ của template đã dùng: đã học template riêng.'
+      : why.includes('merged_into_similar') ? ' Đã cập nhật template gần giống thay vì tạo mới.'
+      : why.startsWith('rounding:') && learning?.outcome === 'learned' ? ' Đã học cách làm tròn (' + why.slice(9) + ') cho loại màn hình này.' : '';
+    notes.set(id, { k: o[0], t: o[1] + extra });
   } catch (err) {
     if (err.status === 401) return;
     notes.set(id, { k: 'err', t: err.message });
   }
   renderRow(id);
+  if (lbId === id) paintPickBoxes();
 }
 
 /* ---------- Lightbox ---------- */
@@ -442,7 +493,22 @@ function zoomAt(px, py, f, anim) { const n = Math.max(0.2, Math.min(12, S * f));
 function zoomBox(b, anim) { if (!b) return; const vh = vp.clientHeight, n = Math.min(10, SW * 0.7 / (b.w * SW), vh * 0.7 / (b.h * SH)); S = n; TX = SW / 2 - (b.x + b.w / 2) * SW * n; TY = vh / 2 - (b.y + b.h / 2) * SH * n; apply(anim); }
 vp.addEventListener('wheel', ev => { ev.preventDefault(); const r = vp.getBoundingClientRect(); zoomAt(ev.clientX - r.left, ev.clientY - r.top, ev.deltaY < 0 ? 1.15 : 1 / 1.15, false); }, { passive: false });
 let drag = null;
-vp.addEventListener('pointerdown', ev => { drag = { x: ev.clientX, y: ev.clientY, tx: TX, ty: TY }; vp.classList.add('drag'); vp.setPointerCapture(ev.pointerId); });
+vp.addEventListener('pointerdown', ev => {
+  if (ev.target.closest('.cb')) return; // bấm khung ứng viên = chọn ô, không kéo ảnh
+  drag = { x: ev.clientX, y: ev.clientY, tx: TX, ty: TY }; vp.classList.add('drag'); vp.setPointerCapture(ev.pointerId);
+});
+st.addEventListener('click', ev => {
+  const c = ev.target.closest('.cb'); if (c && lbId) selectCell(lbId, c.dataset.f, +c.dataset.line);
+});
+let lbInfo = null;
+function paintPickBoxes() {
+  st.querySelectorAll('.cb').forEach(n => n.remove());
+  const p = picks.get(lbId); if (!p || !lbInfo) return;
+  for (const f of ['in', 'out']) for (const c of p.cands[f] || []) {
+    const b = ratioBox(c.bbox, lbInfo.w, lbInfo.h); if (!b) continue;
+    st.insertAdjacentHTML('beforeend', `<div class="cb ${f}${p.sel[f] === c.line ? ' sel' : ''}" data-f="${f}" data-line="${c.line}" title="${esc(candLabel(c))}" style="left:${b.x * 100}%;top:${b.y * 100}%;width:${b.w * 100}%;height:${b.h * 100}%"><span>${f.toUpperCase()} · ${esc(c.row || c.text)}</span></div>`);
+  }
+}
 vp.addEventListener('pointermove', ev => { if (!drag) return; TX = drag.tx + ev.clientX - drag.x; TY = drag.ty + ev.clientY - drag.y; apply(false); });
 vp.addEventListener('pointerup', () => { drag = null; vp.classList.remove('drag'); });
 vp.addEventListener('dblclick', ev => { const r = vp.getBoundingClientRect(); zoomAt(ev.clientX - r.left, ev.clientY - r.top, 2, true); });
@@ -461,16 +527,18 @@ async function openLb(id) {
   const e = find(id); if (!e || e.status !== 'completed') return;
   const info = await loadImage(id);
   if (info.err) { notes.set(id, { k: 'err', t: info.err }); syncCopies(id); return; }
-  lbId = id;
+  lbId = id; lbInfo = info;
   $('lbname').textContent = e.metadata?.filename || e.id;
   limg.src = info.url; st.dataset.ar = info.h / info.w;
-  st.querySelectorAll('.bb').forEach(n => n.remove());
+  st.querySelectorAll('.bb,.cb').forEach(n => n.remove());
+  paintPickBoxes();
   curBoxes = boxesOf(e, info);
   if (curBoxes.in) st.insertAdjacentHTML('beforeend', boxHtml(curBoxes.in, 'in'));
   if (curBoxes.out) st.insertAdjacentHTML('beforeend', boxHtml(curBoxes.out, 'out'));
   $('tg').checked = true;
   $('zin').disabled = !curBoxes.in; $('zout').disabled = !curBoxes.out;
-  $('lbnote').textContent = (curBoxes.in || curBoxes.out)
+  $('lbnote').textContent = picks.has(id) ? 'Khung nét đứt là các ô khớp số bạn nhập: bấm vào ô đúng cho IN (xanh) và OUT (cam), rồi bấm "Học với ô đã chọn".'
+    : (curBoxes.in || curBoxes.out)
     ? 'Cuộn chuột để zoom tại con trỏ, kéo để di chuyển, nhấp đúp để phóng thêm.'
     : (isVision(e) ? 'Số do Vision LLM đọc nên không có khung ô: hãy zoom bằng tay để đối chiếu rồi nhập số. ' : 'Pipeline không định vị được ô nào trên ảnh này. ') + 'Cuộn chuột để zoom, kéo để di chuyển.';
   const row = document.querySelector(`[data-rowid="${id}"]`);

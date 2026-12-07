@@ -5,10 +5,19 @@ bắt buộc (ADR-012). Spec chỉ được trả về nếu locator thật, ch�
 """
 
 import re
+from collections.abc import Collection
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from typing import Any
 
-from specsnap.pipeline.locators import _CELL_KINDS, NUMERIC, REGISTRY, kind_of
+from specsnap.pipeline.locators import (
+    _CELL_KINDS,
+    ANCHOR_MIN,
+    NUMERIC,
+    REGISTRY,
+    _row_score,
+    _value_cells,
+    kind_of,
+)
 from specsnap.pipeline.textlines import TextLine, group_rows
 
 RAW_FORMAT = r"^\d{1,9}(\.\d{1,2})?$"
@@ -30,9 +39,27 @@ def _anchor_for(lines: list[TextLine], cell: TextLine) -> str | None:
                 continue
             if t.x1 <= cell.x0 + 1 and not NUMERIC.fullmatch(t.text.strip()):
                 parts.append(t.text)
-        text = re.sub(r"\s+", " ", re.sub(r"[^A-Za-z ]", " ", " ".join(parts))).strip().upper()
-        return text if len(re.sub(r"[^A-Z]", "", text)) >= 3 else None
+        return _clean_label(parts)
     return None
+
+
+def _clean_label(parts: list[str]) -> str | None:
+    text = re.sub(r"\s+", " ", re.sub(r"[^A-Za-z ]", " ", " ".join(parts))).strip().upper()
+    return text if len(re.sub(r"[^A-Z]", "", text)) >= 3 else None
+
+
+def _rival_labels(lines: list[TextLine], cell: TextLine, anchor: str) -> list[str]:
+    """Nhãn của các dòng KHÁC cũng khớp neo (VD `TOTAL IN COIN` với neo `TOTAL IN`) — ADR-017."""
+    out: list[str] = []
+    for row in group_rows(lines):
+        if any(t.box == cell.box for t in row) or not _value_cells(row):
+            continue
+        if _row_score(row, [anchor]) < ANCHOR_MIN:
+            continue
+        label = _clean_label([t.text for t in row if not NUMERIC.fullmatch(t.text.strip())])
+        if label and label != anchor and label not in out:
+            out.append(label)
+    return out
 
 
 def derive_field(
@@ -41,10 +68,13 @@ def derive_field(
     base: dict[str, Any] = {"raw_format": RAW_FORMAT, "unit": unit, "rounding": rounding}
     anchor = _anchor_for(lines, cell)
     if anchor:
-        spec = {**base, "locator": "row_anchor", "row_anchor": [anchor]}
-        loc = REGISTRY["row_anchor"](lines, spec)
-        if loc.line is not None and _same(loc.line, cell) and not loc.reasons:
-            return spec
+        plain: dict[str, Any] = {**base, "locator": "row_anchor", "row_anchor": [anchor]}
+        rivals = _rival_labels(lines, cell, anchor)
+        tries = [{**plain, "exclude_rows": rivals}, plain] if rivals else [plain]
+        for spec in tries:
+            loc = REGISTRY["row_anchor"](lines, spec)
+            if loc.line is not None and _same(loc.line, cell) and not loc.reasons:
+                return spec
     cells = [t for t in sorted(lines, key=lambda t: (t.cy, t.x0)) if kind_of(t.text) in _CELL_KINDS]
     for i, t in enumerate(cells):
         if _same(t, cell):
@@ -63,13 +93,29 @@ def derive_field(
 
 
 def spec_reproduces(
-    lines: list[TextLine], fields: dict[str, dict[str, Any]], truth: dict[str, Any]
+    lines: list[TextLine],
+    fields: dict[str, dict[str, Any]],
+    truth: dict[str, Any],
+    strict: Collection[str] = (),
 ) -> bool:
-    """Kiểm tra hồi quy không dùng LLM: spec trích đúng số đã xác nhận trên mẫu cũ."""
+    """Kiểm tra hồi quy không dùng LLM: spec trích đúng số đã xác nhận trên mẫu cũ.
+
+    Trường trong `strict` phải ra ĐÚNG số (không nới "đúng sau khi làm tròn") — dùng khi đổi
+    cách làm tròn (ADR-020).
+    """
     from specsnap.pipeline.run import extract_fields
 
     got = extract_fields(lines, {"fields": fields})
-    return all(agrees(got[k]["value"], truth[k]) for k in ("in", "out"))
+    return all(
+        same_value(got[k]["value"], truth[k]) if k in strict else agrees(got[k]["value"], truth[k])
+        for k in ("in", "out")
+    )
+
+
+def same_value(got: Any, truth: Any) -> bool:
+    if got is None or truth is None:
+        return False
+    return Decimal(str(got)) == Decimal(str(truth))
 
 
 def agrees(got: Any, truth: Any) -> bool:
