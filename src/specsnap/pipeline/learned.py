@@ -1,10 +1,13 @@
 """Template tự học (ADR-010) ở dạng dùng được trong pipeline đồng bộ (không phụ thuộc DB)."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from specsnap.pipeline.fingerprint import Fingerprint
-from specsnap.pipeline.textlines import TextLine
+from specsnap.pipeline.normalize import RAW_FORMAT
+from specsnap.pipeline.textlines import TextLine, compact
+from specsnap.pipeline.vision_rows import COMBOS
 
 
 @dataclass(frozen=True)
@@ -32,6 +35,57 @@ class TemplateInfo:
     vision_spec: dict[str, Any] | None = None
     # Chỉ seed: {"in": {"rounding": "truncate"}, ...} học từ review, áp lên profile YAML
     overrides: dict[str, Any] | None = None
+
+
+def shared_label_profile(candidates: Sequence[TemplateInfo | None]) -> dict[str, Any] | None:
+    """Build a transient OCR profile from the mappings of *all* competing templates."""
+    if len(candidates) < 2:
+        return None
+    fields = {}
+    for name in ("in", "out"):
+        labels: set[str] = set()
+        units: set[str] = set()
+        modes: set[str] = set()
+        for candidate in candidates:
+            if candidate is None or not candidate.vision_spec:
+                return None
+            memory = candidate.vision_spec.get(name) or {}
+            keys = memory.get("keys") or []
+            # A plain label cannot disambiguate a named column or the nth occurrence.
+            if len(keys) != 1 or len(keys[0]) != 3:
+                return None
+            label, column, occurrence = keys[0]
+            if not isinstance(label, str) or not compact(label) or column or occurrence != 0:
+                return None
+            labels.add(compact(label))
+            combos = memory.get("combos") or []
+            if not combos:
+                return None
+            for combo in combos:
+                if tuple(combo) not in COMBOS:
+                    return None
+                unit, mode = combo
+                units.add(unit)
+                modes.add(mode)
+        if len(labels) != 1 or len(units) != 1:
+            return None
+        if len(modes) == 1:
+            mode = modes.pop()
+            rounding = "none" if mode == "keep" else mode
+        else:
+            # normalize() flags fractional values for which the remaining modes disagree.
+            rounding = "unknown" if "keep" in modes else "drop_fraction"
+        unit = units.pop()
+        fields[name] = {
+            "locator": "next_to_label",
+            "label": labels.pop(),
+            "unit": unit,
+            "rounding": rounding,
+            "raw_format": r"^\d{1,9}$" if unit == "cent" else RAW_FORMAT,
+        }
+    if fields["in"]["label"] == fields["out"]["label"]:
+        return None
+    return {"fields": fields}
 
 
 OVERRIDABLE = ("rounding",)

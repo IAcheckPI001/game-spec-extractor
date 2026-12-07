@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from specsnap.db.models import ExtractionResult, ScreenTemplate, TemplateSample, TemplateVersion
 from specsnap.learning.consolidate import apply_consolidation, plan_consolidation
-from specsnap.learning.service import find_link, known_templates, load_templates
+from specsnap.learning.service import KnownTemplate, find_link, known_templates, load_templates
 from specsnap.pipeline import run
 from specsnap.pipeline.fingerprint import compute
 from specsnap.pipeline.learned import LearnedTemplate, lines_to_json
@@ -67,6 +67,18 @@ def test_seed_extra_fingerprints_join_the_seed(monkeypatch: Any) -> None:
 
 
 # ---------- gắn mẫu (linked) ----------
+def test_equal_totals_in_different_rows_do_not_identify_a_template() -> None:
+    lines = screen("7000.00", "5000.00") + [tl("ALTERNATE", 0, 240), tl("5000.00", 500, 240)]
+    other = {**SPEC, "out": {**SPEC["out"], "row_anchor": ["ALTERNATE"]}}
+    known = [
+        KnownTemplate("seed:first", SPEC, [compute(lines)], None),
+        KnownTemplate("seed:other", other, [compute(lines)], None),
+    ]
+    values = {"in": 7000, "out": 5000}
+    assert all(find_link(lines, values, [template]) for template in known)
+    assert find_link(lines, values, known) is None
+
+
 async def _learn_first(env: Env, org: str, key: str) -> str:
     job = await completed_job(env, org, screen("6980.00", "4684.10"), None)
     body = await review(env, key, job, {"values": {"in": 6980, "out": 4684}})

@@ -18,9 +18,8 @@ from specsnap.pipeline.locators import (
     _value_cells,
     kind_of,
 )
+from specsnap.pipeline.normalize import RAW_FORMAT
 from specsnap.pipeline.textlines import TextLine, group_rows
-
-RAW_FORMAT = r"^\d{1,9}(\.\d{1,2})?$"
 
 
 def _same(a: TextLine, b: TextLine) -> bool:

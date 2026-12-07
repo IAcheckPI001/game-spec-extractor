@@ -157,7 +157,8 @@ class ExtractionResult(Base):
     final: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     # Dòng chữ OCR (đã lọc cụm chính) để học từ xác nhận; None nếu OCR không chạy (bản giả)
     text_lines: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
-    # Profile đã dùng: "seed:<nhãn>" | "learned:<template_id>:<version>" | "generic" | None
+    screen_group_key: Mapped[str | None] = mapped_column(String(64), index=True)
+    # Nguồn: "seed:<nhãn>" | "learned:<template_id>:<version>" | "shared_labels" | "generic" | None
     profile_source: Mapped[str | None] = mapped_column(String(96), nullable=True)
     # ADR-019 (chạy bóng): Vision đọc mọi dòng {screen_title, rows, in_guess, out_guess} — để học
     # bộ nhớ tên dòng khi có review; và kết quả chấm đồng thuận lúc xử lý (không đổi decision).

@@ -11,6 +11,7 @@ làm tròn.
 """
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from difflib import SequenceMatcher
@@ -185,13 +186,46 @@ def predict(
     hits = [r for k, r in keyed_rows(vr.rows) if any(key_match(k, x) for x in keys)]
     if not hits:
         return None, None, "row_missing"
-    if len({digits(r.get("raw")) for r in hits}) > 1:
+    # Nhiều dòng đã nhớ có thể hiện cùng một số ở đơn vị khác nhau (lol: TOTAL DROP BOX 356200
+    # cent = TOTAL BILLS IN 3562 đô la). Chỉ giữ giá trị mọi dòng cùng cho ra theo các cách quy
+    # đổi đã học; giá trị vẫn là số Vision thật sự đọc được, không suy ra.
+    common: set[Decimal] | None = None
+    for r in hits:
+        vals = {v for c in combos if (v := apply_combo(r.get("raw"), *c)) is not None}
+        common = vals if common is None else common & vals
+    agreed = common or set()
+    if len({digits(r.get("raw")) for r in hits}) > 1 and len(agreed) != 1:
         return None, None, "row_ambiguous"
-    raw = hits[0].get("raw")
-    vals = {apply_combo(raw, *c) for c in combos} - {None}
-    if len(vals) != 1:
-        return raw, None, "unit_unresolved"
-    return raw, vals.pop(), "ok"
+    if len(agreed) != 1:
+        return hits[0].get("raw"), None, "unit_unresolved"
+    value = agreed.pop()
+    # `raw` báo về: ưu tiên dòng hiển thị đúng giá trị (BILLS IN 3562).
+    raw = next((r.get("raw") for r in hits if parse_raw(r.get("raw")) == value), None)
+    return raw or hits[0].get("raw"), value, "ok"
+
+
+def predict_any(
+    specs: Mapping[str, dict[str, Any] | None], vr: VisionRows, f: str
+) -> tuple[str | None, Decimal | None, str, list[str]]:
+    """Mức 0: dò trường `f` trong bộ nhớ tên dòng của MỌI template → (raw, giá trị, lý do, nguồn).
+
+    Dùng khi không nhận ra template (nhánh Vision tổng quát): các dòng Vision đọc được đem so với
+    điều review đã dạy từng template. Các template phải cho cùng một giá trị, nếu không →
+    `memory_conflict`; không template nào khớp → `no_memory`. Chỉ là đề xuất — không bao giờ là
+    nguồn duy nhất cho `accepted`.
+    """
+    found: dict[str, tuple[str | None, Decimal]] = {}
+    for key, spec in specs.items():
+        raw, val, why = predict(spec, vr, f)
+        if why == "ok" and val is not None:
+            found[key] = (raw, val)
+    if not found:
+        return None, None, "no_memory", []
+    values = {v for _, v in found.values()}
+    sources = sorted(found)
+    if len(values) != 1:
+        return None, None, "memory_conflict", sources
+    return found[sources[0]][0], values.pop(), "ok", sources
 
 
 def learn_spec(

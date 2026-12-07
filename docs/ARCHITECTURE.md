@@ -1,6 +1,6 @@
 # Kiến trúc hệ thống
 
-> Cập nhật lần cuối: 2026-12-04 · Trạng thái: **Thiết kế; khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
+> Cập nhật lần cuối: 2026-12-07 · Trạng thái: **Thiết kế và khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
 > Liên quan: [API.md](API.md) · [PIPELINE.md](PIPELINE.md) · [LABELS.md](LABELS.md) · [DECISIONS.md](DECISIONS.md)
 >
 > **Lưu trữ theo [ADR-011](DECISIONS.md):** SQLite (file `.db`, WAL) + thư mục ảnh cục bộ; **hoãn Redis, PostgreSQL, MinIO**. Hàng chờ là bảng `extraction_jobs` (bền), worker chạy trong cùng ứng dụng. Chuyển sang PostgreSQL/Redis/S3 khi cần nhiều máy hoặc tải cao (điều kiện ở ADR-011). Các sơ đồ dưới đây: cột `postgres` = SQLite; `redis`/`enqueue`/`pop` = `INSERT status='queued'` và worker claim nguyên tử.
@@ -182,6 +182,9 @@ Từ [ADR-010](DECISIONS.md), mỗi profile nhãn được nạp thành một **
 | created_at | timestamptz | |
 
 ### `extraction_jobs`
+
+Khi cần phân biệt ô trùng số, bộ học dùng `image_sha256` và `org_id` của job để chọn tệp độc lập của cùng tổ chức. Đáp án mới nhất của ảnh đã duyệt nằm trong `extraction_results.final`. Quy tắc được thử lại trên `text_lines` đã lưu của ảnh đó. [ADR-022](DECISIONS.md)
+
 | Cột | Kiểu | Ghi chú |
 |---|---|---|
 | id | text PK | `ext_...` |
@@ -218,6 +221,7 @@ Từ [ADR-010](DECISIONS.md), mỗi profile nhãn được nạp thành một **
 | artifacts | jsonb | Object key của ảnh nắn, ảnh crop |
 | final | jsonb, null | Giá trị cuối khách nên dùng `{in, out, source: "auto"\|"human"}`; điền khi `accepted` hoặc sau review |
 | text_lines, profile_source | jsonb / text, null | Dòng OCR cụm chính + profile đã dùng (migration 0002, để học) |
+| screen_group_key | text, null | SHA-256 của tập nhãn chữ OCR chuẩn hóa, có chỉ mục để tìm review cùng nhóm. Migration 0004 bổ sung khóa cho kết quả đã được người dùng duyệt và còn đủ nhãn. |
 | vision | jsonb, null | Vision đọc mọi dòng `{screen_title, rows, in_guess, out_guess}` khi chạy bóng ([ADR-019](DECISIONS.md), migration 0003) — học bộ nhớ tên dòng khi có review |
 | shadow | jsonb, null | Kết quả chấm đồng thuận lúc xử lý (`rules`, `agree`, `would_accept`, `values`, `template_status`) — không đổi `decision`; `python -m specsnap.cli shadow-report` |
 

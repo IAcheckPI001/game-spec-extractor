@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 _CONFUSABLE = str.maketrans({"O": "0", "o": "0", "I": "1", "l": "1", "S": "5", "B": "8"})
+RAW_FORMAT = r"^\d{1,9}(\.\d{1,2})?$"
 
 
 @dataclass

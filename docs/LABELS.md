@@ -1,6 +1,6 @@
 # Nhãn (labels) — cấu hình, chiến lược định vị, quy trình thêm nhãn
 
-> Cập nhật lần cuối: 2026-12-04 · Trạng thái: **Thiết kế**
+> Cập nhật lần cuối: 2026-12-07 · Trạng thái: **Thiết kế**
 > Profile nằm tại `src/specsnap/labels/<label>.yaml`. Liên quan: [PIPELINE.md](PIPELINE.md)
 >
 > **Từ [ADR-010](DECISIONS.md):** client chỉ gửi ảnh, không cần nhãn. Profile YAML (`keno`, `lol`) trở thành **template khởi tạo (seed)**; các loại màn hình khác do hệ thống **tự học** từ xác nhận/sửa số của người dùng và lưu ở DB (`screen_templates`). Mục 4 dưới đây là quy trình onboard **thủ công** (tùy chọn, dùng cho seed hoặc khi cần chốt quy tắc với khách); luồng mặc định cho loại màn hình mới là học tự động (mục 5).
@@ -56,7 +56,8 @@ thresholds:
 
 | Khóa | Bắt buộc | Mô tả |
 |---|---|---|
-| `locator` | ✔ | `row_anchor` \| `table_cell` \| `line_order` \| `region` \| `positional` (xem mục 3) |
+| `locator` | ✔ | `row_anchor` \| `next_to_label` \| `table_cell` \| `line_order` \| `region` \| `positional` (xem mục 3) |
+| `label` | với `next_to_label` | Tên dòng đầy đủ đã học cho trường này. Bỏ khoảng trắng và khác biệt hoa/thường khi đối chiếu. |
 | `position` | với `positional` | `{after: [kind...], skip: [kind...], index: n}` trên danh sách ô số theo thứ tự đọc; `kind` ∈ `P` (%), `Z` (tiền = 0), `M` (tiền), `N` (số/`N/A`). `after` = dãy kiểu liên tiếp làm mốc; `skip` = kiểu bị bỏ qua sau mốc; `index` tính từ 0. `structure_signature` (**bắt buộc**, ADR-012) = regex khớp toàn bộ chuỗi kiểu của mọi ô số, VD `"N{8}"`; sai → `structure_mismatch` (cần duyệt) |
 | `rounding` | ✔ | Thêm giá trị `unknown` cho template tự học (xem dưới) |
 | `row_anchor` | với `row_anchor`, `table_cell` | Danh sách chữ nhãn dòng chấp nhận (biến thể chính tả) |
@@ -78,6 +79,7 @@ Profile được validate bằng JSON Schema (`src/specsnap/labels/schema.json`,
 | Locator | Dùng khi | Cách hoạt động | Ví dụ |
 |---|---|---|---|
 | `row_anchor` | Danh sách "Tên: giá trị", một cột giá trị | Tìm dòng text khớp `row_anchor` → lấy text box bên phải cùng hàng | LoL |
+| `next_to_label` | Nhiều cặp nhãn–số trên cùng hàng | Tìm một nhãn duy nhất. Đọc số cùng ô sau nhãn hoặc ô số ngay kế bên phải. Gặp nhãn khác hoặc thiếu số thì dừng. | Các template cùng chọn tên dòng, kể cả trên Bill |
 | `table_cell` | Bảng nhiều cột có tiêu đề | Như `row_anchor` + lấy ô có tâm x nằm trong cột của `column_header` | Keno (cột MASTER) |
 | `line_order` | Màn hình chỉ có số, không có chữ nhãn | Tách dòng trong vùng bảng → lấy dòng thứ `line_index`; bắt buộc đúng `expected_lines` | Bảng đỏ chỉ số (nếu khách cần) |
 | `region` | Bố cục cố định tuyệt đối, không có anchor | Cắt vùng tỉ lệ trên màn hình đã nắn | Dự phòng |

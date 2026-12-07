@@ -53,6 +53,7 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [ ] Eval harness (`python eval/run.py`) + báo cáo — v0 xong (chấm in/out theo ground truth, chỉ nhãn có locator); chưa có báo cáo precision–coverage
   - [x] [Đánh giá khả năng trích IN/OUT](progress/log/2026-12-07-codex-image-extraction-assessment.md) trên 24 ảnh seed và replay 102 ảnh đã review, gồm kết quả chạy bóng và giới hạn của hai bộ mẫu.
   - [x] [Đối chiếu Sonnet và rule OCR trên Bill](progress/log/2026-12-07-codex-bill-vision-learning.md) bằng một ảnh mới và bộ nhớ từ các lượt sửa trong DB dev.
+  - [x] [Dùng lại cặp nhãn đã học, đo OUT trước/sau](progress/log/2026-12-07-codex-shared-label-replay.md) trên replay theo thời gian và ảnh Bill ở lượt đầu.
 - [ ] Bước 1–4: đầu vào, quality gate ✅ (blur/glare, ngưỡng rộng; chưa có moire), cắt & nắn màn hình ⚠️ (có `crop_screen` nắn theo 4 góc; **chưa có bộ dò tứ giác** — mặt nạ độ sáng và biên Canny đều thất bại trên 12 ảnh, cần detector học máy hoặc người dùng chỉ góc), xác minh tiêu đề
 - [ ] Locator `row_anchor` ✅ (hàng theo y, khớp mờ ≥0.85, `exclude_rows`, `ambiguous_row`) + registry ✅; `positional` ✅ (`after`/`skip`/`index` theo kiểu ô P/Z/M/N + `structure_signature`; dòng "Nhãn:giá trị" cùng một ô OCR cũng được); còn `table_cell` (keno)
 - [ ] OCR nguồn A (PaddleOCR, 3 biến thể); parser; normalizer — normalizer ✅ (unit cent, rounding `truncate`/`round_half_up`/`unknown`, regex `raw_format`, Decimal); OCR tạm dùng RapidOCR 1 biến thể (extra `[ocr]`)
@@ -69,9 +70,11 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [ ] Màn hình lạ (Bước 4c): heuristic từ khóa; Vision LLM đề xuất khi `allow_external_llm`
 - [x] Endpoint review mở rộng (`confirmed` / `values`) + `learning.outcome` (ADR-016)
 - [x] Định vị ngược từ số khách gửi; suy ra `unit` (dollar/cent), bằng chứng `rounding`
-- [x] Gỡ mơ hồ khi học ([ADR-017](DECISIONS.md), 2026-12-04): `cells` trong review + `learning.candidates`, chọn ô trên `/ui`; `row_anchor` ưu tiên khớp trọn nhãn; `exclude_rows` gỡ được khi ngang điểm; tự sinh `exclude_rows`
+- [x] Khớp trọn nhãn và tự sinh `exclude_rows` theo ADR-017. API vẫn hỗ trợ `cells` của client cũ. Luồng review hiện hành theo ADR-022.
 - [x] Template nhiều dấu vân tay, gắn mẫu vào template sẵn có (`linked`), tách template từ seed / khi xung đột, gộp gần trùng, CLI `consolidate-templates` ([ADR-018](DECISIONS.md), 2026-12-04); bộ replay `eval/replay.py` (phát lại đợt test đã review, đo trước/sau)
-- [ ] Gom giả thuyết qua nhiều mẫu `ambiguous` (học không cần chọn ô khi các mẫu sau thu hẹp được)
+- [x] Gỡ `ambiguous` qua nhiều ảnh đã duyệt bằng IN/OUT, giữ một lượt xác nhận và đo replay theo luồng người dùng. [ADR-022](DECISIONS.md)
+- [x] Tìm lịch sử theo nhóm màn hình trước khi giới hạn 120 ảnh. Replay với 121 ảnh B giữa A1 và A2 xác minh A3 trích đúng cả hai số trước review. [ADR-023](DECISIONS.md)
+- [ ] Thử bộ nhớ tên dòng Vision cho nhóm ảnh chưa có template OCR. Đo gợi ý trước review trên ảnh từ máy/phiên chụp khác, rồi thử OCR lại vùng chứa số để kiểm chứng. [Kết quả thử nghiệm cục bộ](progress/log/2026-12-07-codex-numeric-review-learning.md)
 - [ ] Rule tổng quát hơn `positional` (gãy khi khung cắt khác — điểm nghẽn chính sau ADR-018 theo replay)
 - [ ] Vòng đời `learning` → `auto` → `relearning` (`n`, `k` đã có, mặc định 5/5; **còn**: `audit_rate` lấy mẫu kiểm tra, `auto` thực sự `accepted` — chờ chấm tin cậy, `/admin/templates/{id}/settings`)
 - [x] Hồi quy không dùng LLM trên mọi mẫu confirmed/corrected; trượt thì không sửa template cũ (từ ADR-018: học template riêng)

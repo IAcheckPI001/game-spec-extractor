@@ -1,5 +1,7 @@
 # Nhật ký quyết định (ADR)
 
+> Cập nhật lần cuối: 2026-12-07
+
 > Append-only: không sửa nội dung ADR đã `Accepted`; muốn thay đổi → tạo ADR mới với `Thay thế: ADR-xxx` và đổi trạng thái ADR cũ thành `Superseded`.
 > Mẫu: [templates/adr.md](templates/adr.md)
 
@@ -18,15 +20,41 @@
 | ADR-011 | Lưu trữ bằng SQLite + thư mục cục bộ; hoãn Redis và PostgreSQL; chính sách dọn dữ liệu | Accepted | 2026-12-03 |
 | ADR-013 | Vision LLM đề xuất IN/OUT cho keno; ảnh được phép gửi ra ngoài; cổng 3 lớp + kiểm chứng cục bộ | Accepted | 2026-12-03 |
 | ADR-012 | v1 chưa cắt/nắn màn hình: bảo đảm ADR-005 ở mức locator và cụm chữ | Accepted (tạm thời) | 2026-12-03 |
-| ADR-016 | Vòng học v1: định vị ngược, suy ra rule, hồi quy, đếm lên `auto` (chưa tự duyệt) | Accepted (phạm vi v1; mục 4–6 điều chỉnh bởi ADR-018) | 2026-12-03 |
+| ADR-016 | Vòng học v1: định vị ngược, suy ra rule, hồi quy, đếm lên `auto` (chưa tự duyệt) | Accepted, phần xác nhận lại được thay bằng ADR-022 | 2026-12-03 |
 | ADR-015 | Luồng chỉ-có-ảnh: match chọn profile, màn hình lạ → Vision tổng quát (cờ `SPECSNAP_MATCH_SELECT`) | Proposed (thử nghiệm) | 2026-12-03 |
 | ADR-014 | Tô đen tem QR bằng zxing-cpp, đặt sau cờ kiểm thử `SPECSNAP_STICKER_MASK` (mặc định off) | Proposed (thử nghiệm) | 2026-12-03 |
-| ADR-017 | Gỡ mơ hồ khi học: người dùng chọn ô khi số khớp nhiều ô; `row_anchor` ưu tiên khớp trọn nhãn; tự sinh `exclude_rows` | Accepted | 2026-12-04 |
+| ADR-017 | Gỡ mơ hồ khi học, khớp trọn nhãn và tự sinh `exclude_rows` | Phần chọn ô trên UI được thay bằng ADR-022 | 2026-12-04 |
 | ADR-018 | Template nhớ nhiều dấu vân tay; sửa số mà template sẵn có trích đúng → gắn mẫu (`linked`); tách template từ seed / khi xung đột; gộp gần trùng | Accepted | 2026-12-04 |
 | ADR-019 | Chấm tin cậy v1: tự duyệt khi OCR template và Vision đồng thuận (template `auto`); chạy bóng trước khi bật | Accepted (chạy bóng) | 2026-12-04 |
 | ADR-020 | Học cách làm tròn theo template từ số người dùng sửa (`drop_fraction`, hồi quy chặt); seed dùng lớp đè trong DB | Accepted | 2026-12-04 |
+| ADR-021 | Dùng cặp nhãn đã học chung khi matcher báo mơ hồ | Accepted | 2026-12-07 |
+| ADR-022 | Một lần review bằng IN/OUT, bộ học tự phân biệt ô bằng các ảnh đã duyệt | Accepted | 2026-12-07 |
+| ADR-023 | Chọn 120 ảnh đối chứng trong cùng nhóm màn hình | Accepted | 2026-12-07 |
+| ADR-024 | Mức 0: ảnh lạ dò các dòng Vision trong bộ nhớ dòng của mọi template | Accepted | 2026-12-07 |
 
 ---
+
+## ADR-024 — Mức 0: ảnh lạ dò các dòng Vision trong bộ nhớ dòng của mọi template
+
+- **Trạng thái**: Accepted · 2026-12-07. Bổ sung ADR-015 và ADR-019.
+- **Bối cảnh**: Đợt chạy thật 39 ảnh ngày 07/12 có 18 ảnh không nhận ra loại màn hình, nên rơi về Vision tổng quát. Chỉ 3/18 ảnh đúng cả hai trường: Vision trả số cent chưa chia 100, chọn nhầm dòng TOTAL DROP BOX, hoặc giữ phần lẻ. Trong khi đó, bộ nhớ dòng của các template (`vision_spec`, ADR-019) đã biết tên dòng, đơn vị và cách làm tròn, nhưng chỉ được dùng khi matcher đã chọn template. Ngoài ra, khi một trường nhớ hai dòng hiện cùng số ở đơn vị khác nhau (lol: DROP BOX 356200 cent và BILLS IN 3562 đô la), `predict` báo `row_ambiguous` dù hai dòng cho cùng giá trị sau quy đổi.
+- **Quyết định**:
+  1. `predict` chỉ giữ giá trị mà mọi dòng đã nhớ cùng cho ra theo các cách quy đổi đã học. Dòng hiển thị đúng giá trị đó được báo làm `raw`. Các dòng không cho cùng một giá trị → vẫn `row_ambiguous`.
+  2. Ở nhánh Vision tổng quát, pipeline luôn đọc mọi dòng (kể cả khi tắt chạy bóng) rồi dò từng trường trong bộ nhớ dòng của **mọi** template (`predict_any`):
+     - Các template cùng cho một giá trị → thay đề xuất Vision tổng quát. `reasons` chứa `vision_row_memory`, kèm `ocr_corroborated` hoặc `ocr_not_corroborated`.
+     - Các template lệch nhau → giữ đề xuất cũ, gắn `vision_memory_conflict`.
+     - Thêm check `vision_row_memory` ghi số template có bộ nhớ và kết quả dò từng trường.
+  3. Kết quả vẫn `needs_review`. Không gắn template cho job. Không tính là nguồn thứ hai của chấm tin cậy.
+- **Phương án đã cân nhắc**:
+  - *Đưa thẻ template vào prompt Vision (Mức 1–2)*: hiệu quả hơn với màn hình không có tên dòng, nhưng tốn token và cần thiết kế prompt. Làm sau.
+  - *Dùng kết quả dò để chọn template*: không chọn. Bộ nhớ dòng của template học có thể lẫn nhiều loại màn hình; ví dụ ảnh baccarat khớp bộ nhớ của template sea_dragon.
+- **Hệ quả**:
+  - Đo trên chính các dòng Vision của đợt chạy, với bộ nhớ của DB trước đợt chạy: ảnh rơi về Vision đúng cả hai 3/18 → 9/18, không trường nào sai.
+  - Replay 192 ảnh (DB eval, dựng lại template từ đầu): đúng cả hai 79 → 84, thêm 6 trường đúng, không trường nào xấu đi.
+  - Khi tắt chạy bóng, nhánh Vision tổng quát tốn thêm một lần gọi đọc mọi dòng.
+  - Không giúp được màn hình chưa có bộ nhớ dòng (keno), màn hình không có tên dòng (firelink), hay loại màn hình mới.
+  - Hằng `run.ROW_MEMORY` cho phép replay tắt Mức 0 để so sánh.
+  - [Nhật ký](progress/log/2026-12-07-claude-real-flow-eval.md)
 
 ## ADR-001 — API bất đồng bộ với queue + webhook/polling
 - **Trạng thái**: Accepted · 2026-12-02 (phần hạ tầng "Redis queue" được [ADR-011](#adr-011--lưu-trữ-bằng-sqlite--thư-mục-cục-bộ-hoãn-redis-và-postgresql-chính-sách-dọn-dữ-liệu) thay tạm thời bằng hàng chờ trong SQLite; mô hình bất đồng bộ 202 + webhook/polling giữ nguyên)
@@ -138,6 +166,29 @@
   - Rate limit trong bộ nhớ không chính xác khi chạy nhiều tiến trình.
   - Kiểu dữ liệu đổi: `jsonb` → JSON (TEXT), `enum` → TEXT + CHECK, `text[]` → JSON, `timestamptz` → TEXT ISO 8601 UTC. Bỏ cột `embedding` kiểu `vector` (không có pgvector); so khớp loại màn hình dùng dấu vân tay, nếu cần embedding thì lưu BLOB và tính độ tương đồng trong ứng dụng.
   - Tài liệu phải sửa: [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md), [AGENTS.md](../AGENTS.md) mục 7.
+
+## ADR-023 — Chọn 120 ảnh đối chứng trong cùng nhóm màn hình
+
+- **Trạng thái** Accepted ngày 2026-12-07. Thay thế thứ tự giới hạn lịch sử của ADR-022.
+- **Bối cảnh** Các màn hình có thể xuất hiện xen kẽ. Một ảnh A đã duyệt có thể nằm ngoài 120 lượt upload gần nhất của tổ chức.
+- **Quyết định** Mỗi review có ít nhất hai nhãn chữ OCR được lập chỉ mục theo tập nhãn chuẩn hóa. Khi cần phân biệt ô, bộ học chọn cùng tổ chức và cùng khóa nhóm, xét từ mới đến cũ theo thời điểm upload. Chỉ ảnh có bố cục đạt ngưỡng và SHA-256 độc lập mới được tính vào giới hạn 120. Mỗi tệp đóng góp tối đa một lần.
+- **Hệ quả** Dữ liệu review cũ được bổ sung khóa nhóm khi nâng SQLite lên phiên bản 0004. Khi OCR làm mất hoặc đổi nhãn, ảnh có thể thuộc nhóm khác. [Replay A1–A3](progress/log/2026-12-07-codex-interleaved-screen-history.md)
+
+## ADR-022 — Một lần review bằng IN/OUT
+
+- **Trạng thái** Accepted ngày 2026-12-07. Thay thế phần chọn ô của ADR-017 và phần yêu cầu xác nhận lại cùng đáp án của ADR-016.
+- **Quyết định** Review hợp lệ kết thúc thao tác của người dùng. Khi sửa số hoặc xác nhận ảnh lạ, hệ thống kiểm tra các cách định vị và quy đổi trên chính các ô OCR. Khi nhiều ô còn phù hợp, hệ thống tự tìm bằng chứng ở các ảnh đã duyệt cùng org. Client v1 từng gửi `cells` vẫn được hỗ trợ.
+- **Bằng chứng** Xét tối đa 120 kết quả đã duyệt gần nhất theo thứ tự upload, loại ảnh có cùng SHA-256, mỗi tệp đóng góp một lần. Ảnh đối chứng phải có cùng tập nhãn chữ OCR (ít nhất hai nhãn) và điểm tương đồng bố cục đạt ngưỡng 0,70. Chỉ loại giả thuyết khi định vị được một số trái đáp án. Cần một cách định vị cho mỗi trường và ít nhất một ảnh độc lập ủng hộ cả cặp. Hai ô trên ảnh hiện tại phải khác nhau. Khi gắn vào template đã có, các template đủ điều kiện phải cùng trỏ đến một cặp ô và hiểu cùng đơn vị.
+- **Khi chưa đủ bằng chứng** Đáp án của ảnh hiện tại được lưu. `ambiguous` biểu thị trạng thái học. Ảnh sau vẫn cần review khi các ô luôn có cùng số, thiếu chữ nhãn hoặc OCR đọc hụt. Nếu xử lý lại cùng ảnh bằng template mới tái tạo chính xác cả hai số, review vẫn hoàn tất.
+- **Đo kiểm** Replay chấm lần trích đầu trước khi cung cấp đáp án của ảnh, rồi gửi đúng một review bằng IN/OUT. Bộ nhớ Vision cho loại màn hình chưa có template OCR là đề xuất riêng đang thử trên dữ liệu lưu. [Số liệu và giới hạn](progress/log/2026-12-07-codex-numeric-review-learning.md)
+
+## ADR-021 — Dùng cặp nhãn đã học chung khi matcher báo mơ hồ
+
+- **Trạng thái** Accepted ngày 2026-12-07. Bổ sung ADR-015 và ADR-019.
+- **Bối cảnh** Trên bảng nhiều cột, các template có thể nhớ cùng tên dòng qua review nhưng nhớ vị trí ô số khác nhau.
+- **Quyết định** Khi matcher trả `ambiguous`, xét toàn bộ ứng viên cách điểm tốt nhất dưới 0,08. Cần ít nhất hai ứng viên, tất cả đạt ngưỡng 0,70 và có bộ nhớ Vision chọn duy nhất cùng nhãn cho từng trường. Chỉ dùng khóa dòng không phụ thuộc tiêu đề cột hay thứ tự xuất hiện. Hai nhãn phải khác nhau.
+- **Định vị và chuẩn hóa** Locator `next_to_label` tìm trọn nhãn đúng một lần, lấy số OCR liền sau trên cùng hàng. Chỉ trả cặp khi có hai ô riêng, các ứng viên thống nhất đơn vị và mọi cách làm tròn còn khả dĩ cho ra cùng giá trị trên ảnh hiện tại.
+- **Hệ quả** Kết quả mang nguồn `shared_labels` và cần review. Việc gắn ảnh vào một template cụ thể vẫn qua vòng học sau review. Khi thiếu bằng chứng, pipeline dùng nhánh dự phòng hiện hành. Giảm ngưỡng cách biệt để chọn đại một template có thể đưa OUT sang cột kế bên.
 
 ## ADR-020 — Học cách làm tròn theo template từ số người dùng sửa; lớp đè cho seed trong DB
 - **Trạng thái**: Accepted · 2026-12-04 — chủ dự án yêu cầu "làm việc 1 và 2, seed dùng lớp đè trong DB"

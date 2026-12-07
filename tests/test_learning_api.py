@@ -74,7 +74,7 @@ async def test_unknown_screen_learns_template_then_reinforces_to_auto(env: Env) 
     assert body["fields"]["out"]["value"] == 4684
     assert "rounding_unknown" not in body["fields"]["out"]["reasons"]
     assert "reprocessed_after_learning" in body["fields"]["in"]["reasons"]
-    assert body["screen"]["confirmation_required"] is True  # cần xác nhận lại kết quả mới
+    assert body["screen"]["confirmation_required"] is False
     assert any(c["check"] == "reprocessed" for c in body["checks"])
     # Gửi lại đúng số cũ (4684 ≈ 4684.10 sau làm tròn) = xác nhận, không học lại / lặp xử lý lại
     again = await review(env, key, job1, {"values": {"in": 6980, "out": 4684}})

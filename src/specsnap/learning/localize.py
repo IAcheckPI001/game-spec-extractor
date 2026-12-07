@@ -25,6 +25,9 @@ class Candidate:
     value: Decimal  # giá trị sau quy đổi đơn vị
     line: int = -1  # chỉ số dòng trong `text_lines` chứa ô (ADR-017: người dùng chọn ô)
 
+    def localized(self) -> "Localized":
+        return Localized("unique", self.cell, self.unit, _rounding_evidence(self), [self])
+
 
 @dataclass
 class Localized:
@@ -71,8 +74,7 @@ def localize(
         return Localized("none", None, "dollar", "unknown", [])
     if len(cands) > 1:
         return Localized("ambiguous", None, "dollar", "unknown", cands)
-    c = cands[0]
-    return Localized("unique", c.cell, c.unit, _rounding_evidence(c), cands)
+    return cands[0].localized()
 
 
 def _rounding_evidence(c: Candidate) -> str:

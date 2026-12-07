@@ -127,7 +127,7 @@ Sửa số:
 { "values": { "in": 6980, "out": 4684 }, "reviewer": "nv.an" }
 ```
 
-Chỉ gửi một trong hai: `confirmed` hoặc `values`. Nếu phản hồi có `learning.outcome = "ambiguous"` (số khớp nhiều ô), gửi lại kèm `cells` để chỉ rõ ô đúng. Ý nghĩa các giá trị `learning.outcome` và toàn bộ schema: [docs/API.md](docs/API.md).
+Gửi `confirmed` hoặc `values` một lần để hoàn tất review. Khi nhiều ô khớp số đã duyệt, hệ thống tự đối chiếu các ảnh tương tự để học vị trí. [Hợp đồng review](docs/API.md)
 
 ### Giới hạn và lỗi
 

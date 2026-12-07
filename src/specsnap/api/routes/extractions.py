@@ -400,6 +400,7 @@ async def review_extraction(
     session.add(review)
     result.final = {"in": values["in"], "out": values["out"], "source": "human"}
     job.confirmation_required = False
+    job.confirmation_reason = None
     learning = await learn_from_review(session, job, result, values, kind, cells)
     review.learning_outcome = learning["outcome"]
     await session.commit()

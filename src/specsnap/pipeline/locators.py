@@ -97,6 +97,52 @@ def _value_cells(row: list[TextLine]) -> list[TextLine]:
     return out
 
 
+_ADJACENT_NUMBER = re.compile(r"\$?\s*\d[\d.,]*")
+_LABEL_VALUE = re.compile(rf"(.+?)(?:\s*[:：]\s*|\s+)({_ADJACENT_NUMBER.pattern})")
+
+
+def _adjacent_words(left: TextLine, right: TextLine) -> bool:
+    return left.text.strip().isalpha() and right.x0 - left.x1 <= min(left.height, right.height)
+
+
+@register("next_to_label")
+def next_to_label(lines: list[TextLine], spec: dict[str, Any]) -> Located:
+    """Read the immediate value of one complete OCR label, within its row."""
+    target = compact(spec["label"])
+    hits: list[Located] = []
+    for row in group_rows(lines):
+        for start, first in enumerate(row):
+            if start and _adjacent_words(row[start - 1], first):
+                continue  # A suffix of a split label (e.g. TOTAL / COIN / IN).
+            prefix = ""
+            for end in range(start, len(row)):
+                token = row[end]
+                if end > start and not _adjacent_words(row[end - 1], token):
+                    break
+                inline = _LABEL_VALUE.fullmatch(token.text.strip())
+                prefix += compact(inline[1] if inline else token.text)
+                if not prefix or not target.startswith(prefix):
+                    break
+                if prefix != target:
+                    if inline:
+                        break
+                    continue
+                cell = None
+                if inline:
+                    cell = TextLine(inline[2], token.conf, token.box)
+                elif end + 1 < len(row):
+                    neighbor = row[end + 1]
+                    if neighbor.x0 >= token.x1 and _ADJACENT_NUMBER.fullmatch(
+                        neighbor.text.strip()
+                    ):
+                        cell = neighbor
+                hits.append(Located(cell, 1.0, " ".join(t.text for t in row)))
+                break
+    if len(hits) == 1 and hits[0].line is not None:
+        return hits[0]
+    return Located(None, 0.0, reasons=["ambiguous_row" if len(hits) > 1 else "field_not_found"])
+
+
 @register("row_anchor")
 def row_anchor(lines: list[TextLine], spec: dict[str, Any]) -> Located:
     anchors: list[str] = spec["row_anchor"]

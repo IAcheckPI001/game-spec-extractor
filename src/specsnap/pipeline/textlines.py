@@ -1,7 +1,9 @@
 """Dòng chữ OCR (`text_lines`) và gom thành hàng theo trục y."""
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
+from hashlib import sha256
 
 Point = tuple[float, float]
 
@@ -40,6 +42,14 @@ class TextLine:
 def compact(text: str) -> str:
     """Chữ hoa, bỏ mọi ký tự không phải chữ/số (OCR hay nuốt hoặc thêm khoảng trắng)."""
     return re.sub(r"[^A-Z0-9]", "", text.upper())
+
+
+def screen_group_key(texts: Iterable[str]) -> str | None:
+    """Stable key for the set of OCR anchors, independent of counter values and reading order."""
+    anchors = {word for text in texts if (word := compact(text)).isalpha() and len(word) >= 3}
+    if len(anchors) < 2:
+        return None
+    return sha256(" ".join(sorted(anchors)).encode("ascii")).hexdigest()
 
 
 def group_rows(lines: list[TextLine]) -> list[list[TextLine]]:

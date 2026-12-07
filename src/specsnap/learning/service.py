@@ -5,7 +5,7 @@ Quy tắc bất biến: số khách gửi CHỈ để học; chỉ học khi s�
 ADR-018: mỗi template nhớ dấu vân tay của các mẫu tốt; số đúng mà template sẵn có trích được →
 gắn mẫu vào template đó (`linked`) thay vì học template trùng.
 Hạn chế v1: chưa dùng `BEGIN IMMEDIATE` (ADR-011 mục 6) — hai review đồng thời trên cùng template
-có thể làm sai `recent_outcomes`; chưa xử lý lại ảnh sau khi `learned` (revision + 1).
+có thể làm sai `recent_outcomes`.
 """
 
 from dataclasses import dataclass
@@ -24,6 +24,7 @@ from specsnap.db.models import (
     TemplateVersion,
 )
 from specsnap.learning.derive import derive_field, spec_reproduces
+from specsnap.learning.disambiguate import prior_examples, resolve_locations
 from specsnap.learning.localize import Localized, localize
 from specsnap.learning.rounding import (
     FIELDS,
@@ -52,7 +53,7 @@ from specsnap.pipeline.run import (
     load_profile,
     supported,
 )
-from specsnap.pipeline.textlines import TextLine, group_rows
+from specsnap.pipeline.textlines import TextLine, group_rows, screen_group_key
 from specsnap.pipeline.vision_rows import VisionRows, learn_spec
 
 DEFAULT_N = 5
@@ -146,7 +147,7 @@ def _located_json(loc: dict[str, Localized]) -> dict[str, Any]:
 
 
 def _row_label(lines: list[TextLine], cell: TextLine) -> str:
-    """Chữ nhãn của hàng chứa ô (để người dùng biết mình đang chọn dòng nào)."""
+    """Chữ nhãn của hàng chứa ô, dùng trong danh sách ứng viên của API."""
     for row in group_rows(lines):
         if any(t.box == cell.box for t in row):
             return " ".join(
@@ -156,7 +157,7 @@ def _row_label(lines: list[TextLine], cell: TextLine) -> str:
 
 
 def _candidates_json(lines: list[TextLine], loc: Localized) -> list[dict[str, Any]]:
-    """Ứng viên khi mơ hồ (ADR-017): mỗi ô một dòng, client cho người dùng chọn rồi gửi `cells`."""
+    """Ứng viên khi mơ hồ, giữ dạng phản hồi của client v1 (ADR-017, ADR-022)."""
     seen: dict[int, dict[str, Any]] = {}
     for c in loc.candidates:
         item = seen.get(c.line)
@@ -447,10 +448,12 @@ def find_link(
 
     Đó là dấu hiệu màn hình đã biết nhưng không được nhận ra (dưới ngưỡng, mơ hồ, khớp nhầm) →
     gắn mẫu vào template đó thay vì học template trùng. Cần độ giống ≥ `LINK_MIN`; nếu người dùng
-    đã chọn ô thì rule phải trích đúng ô đó. Nhiều template thỏa → lấy template giống nhất.
+    chỉ định ô thì rule phải trích đúng ô đó. Các rule cùng trả số nhưng trỏ khác ô
+    hoặc hiểu khác đơn vị chưa đủ bằng chứng để gắn mẫu.
     """
     fp = compute(lines)
     best: tuple[float, KnownTemplate, dict[str, dict[str, Any]]] | None = None
+    mapping: list[tuple[Any, Any]] | None = None
     for k in known:
         if not k.fields or (exclude is not None and exclude in (k.source, k.template_id)):
             continue
@@ -464,7 +467,13 @@ def find_link(
         if cells and not all(_same_box(got[f], lines[i]) for f, i in cells.items()):
             continue
         sim = _similarity(fp, k)
-        if sim >= (LINK_MIN if min_sim is None else min_sim) and (best is None or sim > best[0]):
+        if sim < (LINK_MIN if min_sim is None else min_sim):
+            continue
+        observed = [(got[f]["bbox"], got[f]["unit"]) for f in FIELDS]
+        if mapping is not None and mapping != observed:
+            return None
+        mapping = observed
+        if best is None or sim > best[0]:
             best = (sim, k, got)
     return (best[1], best[2]) if best else None
 
@@ -530,6 +539,7 @@ async def learn_from_review(
     `cells`: ô người dùng chọn cho từng trường (đã qua `check_cells`) — chỉ định vị trong ô đó.
     Học hai phía: rule OCR (ADR-016/017/018) rồi bộ nhớ Vision theo tên dòng (ADR-019).
     """
+    result.screen_group_key = screen_group_key(line["text"] for line in result.text_lines or [])
     out = await _learn_ocr(session, job, result, values, kind, cells)
     vision = await _learn_vision(session, job, result, values, out)
     if vision is not None:
@@ -633,6 +643,13 @@ async def _learn_ocr(
         return _outcome("linked", linked_tpl, template_version=kt.version, reprocessed=reprocessed)
 
     loc = {k: localize(lines, values[k], line=cells.get(k)) for k in ("in", "out")}
+    reviewed_evidence = False
+    if all(v.candidates for v in loc.values()) and any(
+        v.status == "ambiguous" for v in loc.values()
+    ):
+        history = await prior_examples(session, job, lines)
+        loc = resolve_locations(loc, lines, history)
+        reviewed_evidence = all(v.status == "unique" for v in loc.values())
     located = _located_json(loc)
     statuses = {v.status for v in loc.values()}
     cells_same = (
@@ -645,12 +662,12 @@ async def _learn_ocr(
         return _outcome("unlocalized", tpl, reason="value_not_read_by_ocr")
     if "ambiguous" in statuses or cells_same:
         _add_sample(session, job, result, tpl, "ambiguous", values, located)
-        # Ứng viên cho trường mơ hồ (hai trường cùng một ô → cả hai), để người dùng chọn ô.
+        # Giữ danh sách ứng viên cho client v1. Review đã hoàn tất.
         pending = [k for k in ("in", "out") if loc[k].status == "ambiguous" or cells_same]
         return _outcome(
             "ambiguous",
             tpl,
-            reason="value_matches_several_cells",
+            reason="awaiting_distinguishing_example",
             candidates={k: _candidates_json(lines, loc[k]) for k in pending},
         )
 
@@ -737,6 +754,8 @@ async def _learn_ocr(
     job.template_version = version
     reprocessed = _reprocess(job, result, f"learned:{target.id}:{version}", fields, lines, values)
     extra: dict[str, Any] = {"reason": reason} if reason else {}
+    if reviewed_evidence:
+        extra["evidence"] = "prior_reviews"
     return _outcome("learned", target, template_version=version, reprocessed=reprocessed, **extra)
 
 
@@ -969,9 +988,9 @@ def _reprocess(
     """Xử lý lại CÙNG ảnh bằng template vừa học/gắn (revision + 1), dùng `text_lines` đã lưu.
 
     Không chạy lại OCR/Vision. Chỉ áp dụng nếu template thật sự cho ra số người dùng đã xác nhận
-    (nếu không, giữ nguyên kết quả cũ). Kết quả mới vẫn cần người dùng xác nhận lại.
+    (nếu không, giữ nguyên kết quả cũ). Review vừa gửi là kết quả cuối của ảnh.
     """
-    if not spec_reproduces(lines, spec_fields, values):
+    if not spec_reproduces(lines, spec_fields, values, strict=FIELDS):
         return False
     new_fields = extract_fields(lines, {"fields": spec_fields})
     for f in new_fields.values():
@@ -995,6 +1014,6 @@ def _reprocess(
             f"trước đó in={before['in']} out={before['out']}",
         },
     ]
-    job.confirmation_required = True  # API.md §5.5: xác nhận lại kết quả mới
-    job.confirmation_reason = "learning"
+    job.confirmation_required = False
+    job.confirmation_reason = None
     return True

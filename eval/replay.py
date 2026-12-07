@@ -1,12 +1,11 @@
 """Phát lại một đợt kiểm thử đã review để đo vòng học mà không chạy lại OCR/Vision.
 
 Nguồn: DB thật (chỉ đọc) hoặc file JSONL đã xuất. Mỗi job đã review là một bản ghi: `text_lines`
-(OCR đã lọc cụm chính), đáp án (review cuối), ô người dùng đã chọn (từ mẫu học thành công), kết quả
+(OCR đã lọc cụm chính), đáp án (review cuối), kết quả
 lần chạy đầu (để dùng lại khi phát lại cũng rơi vào Vision tổng quát).
 
 Phát lại theo đúng thứ tự upload trên một DB tạm, dùng code pipeline + vòng học THẬT:
-  chọn profile → trích → so đáp án (lần đầu) → review giả lập (xác nhận nếu đúng, sửa nếu sai;
-  `ambiguous` → chọn lại đúng ô người dùng đã chọn) → học.
+  chọn profile → trích → so đáp án (lần đầu) → review chỉ bằng IN/OUT → học.
 
 Giới hạn: không gọi Vision. Phát lại rơi vào Vision tổng quát → dùng lại số Vision của lần chạy
 đầu nếu lần đầu cũng là Vision tổng quát, ngược lại coi là trống. Seed cần Vision (keno) → trống.
@@ -18,6 +17,7 @@ Giới hạn: không gọi Vision. Phát lại rơi vào Vision tổng quát →
 import argparse
 import asyncio
 import collections
+import hashlib
 import json
 import re
 import sqlite3
@@ -68,16 +68,9 @@ def load_from_db(path: str) -> list[dict[str, Any]]:
     last_review: dict[str, Any] = {}
     for rv in db.execute('SELECT job_id, "values" FROM reviews ORDER BY created_at'):
         last_review[rv["job_id"]] = json.loads(rv["values"])
-    oracle: dict[str, dict[str, Any]] = {}
-    for s in db.execute(
-        "SELECT job_id, located FROM template_samples "
-        "WHERE status IN ('confirmed','corrected') AND located IS NOT NULL ORDER BY created_at"
-    ):
-        loc = json.loads(s["located"]) or {}
-        oracle[s["job_id"]] = {k: v.get("bbox") for k, v in loc.items() if v.get("bbox")}
     out: list[dict[str, Any]] = []
     for j in db.execute(
-        "SELECT j.id, j.created_at, j.metadata, r.fields, r.checks, r.text_lines "
+        "SELECT j.id, j.created_at, j.metadata, j.image_sha256, r.fields, r.checks, r.text_lines "
         "FROM extraction_jobs j JOIN extraction_results r ON r.job_id = j.id "
         "WHERE j.status = 'completed' ORDER BY j.created_at"
     ):
@@ -105,7 +98,7 @@ def load_from_db(path: str) -> list[dict[str, Any]]:
                 "filename": json.loads(j["metadata"] or "{}").get("filename"),
                 "text_lines": json.loads(j["text_lines"]),
                 "truth": last_review[j["id"]],
-                "oracle_bbox": oracle.get(j["id"], {}),
+                "image_sha256": j["image_sha256"],
                 "first_generic": matched is None and vision,
                 "first_values": {
                     k: (str(v) if v not in (None, "None") else None) for k, v in first.items()
@@ -132,13 +125,9 @@ def _tag(learning: dict[str, Any]) -> str:
     return str(learning["outcome"])
 
 
-def _bbox_eq(a: list[float], b: list[float]) -> bool:
-    return all(abs(x - y) < 0.6 for x, y in zip(a, b, strict=True))
-
-
 def _select(lines: list[Any], store: Any) -> tuple[Any, list[dict[str, Any]], str | None]:
     profile, _reasons, checks, source = run.select_profile(
-        lines, VISION_SENTINEL, store.learned, store.seed_fingerprints
+        lines, VISION_SENTINEL, store.learned, store.seed_fingerprints, store.info
     )
     return profile, checks, source
 
@@ -182,21 +171,37 @@ async def replay(
             if profile is not None and (source or "").startswith("seed:"):
                 ti0 = store.info.get(source or "")
                 profile = apply_overrides(profile, ti0.overrides if ti0 else None)  # ADR-020
+            vr: VisionRows | None = None
+            if vision_cache is not None:
+                vf = vision_cache / f"{rec['job_id']}.json"
+                if vf.exists():
+                    vr = VisionRows.from_json(json.loads(vf.read_text("utf-8")))
             fields: dict[str, dict[str, Any]]
             if profile is not None and run.supported(profile):
                 fields = run.extract_fields(lines, profile)
-                path = "seed" if (source or "").startswith("seed:") else "learned"
+                path = (source or "").split(":", 1)[0]
             else:
                 reuse = source == "generic" and rec["first_generic"]
                 fields = {
                     k: {"value": rec["first_values"][k] if reuse else None} for k in ("in", "out")
                 }
                 path = "generic_reused" if reuse else ("generic" if source == "generic" else "none")
+                if source == "generic" and vr is not None and run.ROW_MEMORY:
+                    for f in fields.values():
+                        f.setdefault("raw", None)
+                        f.setdefault("reasons", [])
+                    memory = run.apply_row_memory(fields, vr, store.info, [t.text for t in lines])
+                    checks = [*checks, memory]
+                    if any("vision_row_memory" in f["reasons"] for f in fields.values()):
+                        path = "generic_memory"
             job = ExtractionJob(
                 id=new_id("ext"),
                 org_id=org.id,
                 api_key_id=key.id,
-                image_sha256="0" * 64,
+                image_sha256=rec.get("image_sha256")
+                or hashlib.sha256(
+                    json.dumps(rec["text_lines"], sort_keys=True).encode()
+                ).hexdigest(),
                 status="completed",
                 decision="needs_review",
             )
@@ -208,21 +213,20 @@ async def replay(
                 profile_source=source,
             )
             shadow = None
-            if vision_cache is not None:
-                vf = vision_cache / f"{rec['job_id']}.json"
-                if vf.exists():
-                    vr = VisionRows.from_json(json.loads(vf.read_text("utf-8")))
-                    ti = store.info.get(source or "")
-                    shadow = score_shadow(
-                        ocr_fields=fields if path in ("seed", "learned") else None,
-                        vr=vr,
-                        spec=ti.vision_spec if ti else None,
-                        template_source=source if source and source != "generic" else None,
-                        template_status=ti.status if ti else None,
-                        ocr_texts=[t.text for t in lines],
-                    )
-                    res.vision = vr.to_json()
-                    res.shadow = shadow
+            if vr is not None:
+                ti = store.info.get(source or "")
+                shadow = score_shadow(
+                    ocr_fields=fields if path in ("seed", "learned") else None,
+                    vr=vr,
+                    spec=ti.vision_spec if ti else None,
+                    template_source=(
+                        source if source not in ("generic", "shared_labels") else None
+                    ),
+                    template_status=ti.status if ti else None,
+                    ocr_texts=[t.text for t in lines],
+                )
+                res.vision = vr.to_json()
+                res.shadow = shadow
             s.add_all([job, res])
             await s.flush()
             first = {k: fields.get(k, {}).get("value") for k in ("in", "out")}
@@ -234,24 +238,7 @@ async def replay(
             outcomes: list[str] = []
             learning = await service.learn_from_review(s, job, res, truth, kind)
             outcomes.append(_tag(learning))
-            if learning["outcome"] == "ambiguous":
-                cells: dict[str, int] = {}
-                for k, cands in (learning.get("candidates") or {}).items():
-                    want = rec["oracle_bbox"].get(k)
-                    pick = next((c for c in cands if want and _bbox_eq(c["bbox"], want)), None)
-                    if pick is None:
-                        cells = {}
-                        break
-                    cells[k] = pick["line"]
-                if cells:
-                    try:
-                        service.check_cells(res, truth, cells)
-                        learning = await service.learn_from_review(s, job, res, truth, kind, cells)
-                        outcomes.append(_tag(learning))
-                    except service.CellError:
-                        outcomes.append("cell_error")
-                else:
-                    outcomes.append("no_oracle_cell")
+            res.final = {**truth, "source": "human"}
             await s.commit()
         row = {
             "job_id": rec["job_id"],
@@ -300,7 +287,7 @@ def summarize(rows: list[dict[str, Any]]) -> None:
     both = sum(r["per"]["in"] == r["per"]["out"] == "ok" for r in rows)
     print(f"ảnh: {len(rows)} | lần đầu đúng cả hai: {both} ({both / max(len(rows), 1):.0%})")
     print("theo trường:", {k: dict(C(r["per"][k] for r in rows)) for k in ("in", "out")})
-    tpl_rows = [r for r in rows if r["path"].startswith(("seed", "learned"))]
+    tpl_rows = [r for r in rows if r["path"] in ("seed", "learned", "shared_labels")]
     silent = sum(
         1
         for r in tpl_rows

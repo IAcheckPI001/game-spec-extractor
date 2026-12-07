@@ -5,6 +5,10 @@
 ## [Unreleased]
 
 ### Added
+- Ảnh không nhận ra loại màn hình (nhánh Vision tổng quát) được dò trong bộ nhớ dòng của mọi template đã học. Khi các template cùng cho một giá trị, đề xuất dùng tên dòng, đơn vị và cách làm tròn đã học, thay cho đoán chung của Vision. Đánh dấu bằng `fields.*.reasons` chứa `vision_row_memory`, `vision_memory_conflict`, và check `vision_row_memory`. Kết quả vẫn cần xác nhận. [ADR-024](docs/DECISIONS.md)
+- Khi nhiều loại màn hình được upload xen kẽ, bộ học có thể dùng lại ảnh đã duyệt từ trước. Giới hạn 120 ảnh đối chứng áp dụng trong cùng nhóm màn hình sau khi lọc bố cục và tệp trùng. [ADR-023](docs/DECISIONS.md)
+- Người dùng chỉ cần kiểm tra, sửa và xác nhận IN/OUT một lần. Khi cùng số nằm ở nhiều ô, bộ học tự đối chiếu ảnh đã duyệt để xác định vị trí. Review vẫn hoàn tất trong khi bộ học chờ thêm bằng chứng. [ADR-022](docs/DECISIONS.md)
+- Khi các template cạnh tranh đã học cùng một cặp nhãn IN/OUT, luồng chỉ gửi ảnh có thể điền trước cả hai giá trị bằng số OCR ngay sau mỗi nhãn. Kết quả cần người dùng xác nhận ([ADR-021](docs/DECISIONS.md)).
 - Tài liệu thiết kế: kiến trúc, đặc tả API v1, pipeline trích xuất, cấu hình nhãn.
 - Profile nhãn `keno` v1 và `lol` v1 (`status: draft`).
 - Khung ghi nhận tiến độ cho AI agent: `AGENTS.md`, `CLAUDE.md`, `docs/progress/`.
