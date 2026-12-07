@@ -152,7 +152,7 @@ Từ [ADR-010](DECISIONS.md), mỗi profile nhãn được nạp thành một **
 | name | text, null | Tên gợi nhớ (VD `keno`; null với loại do hệ thống tự học) |
 | origin | enum `seed`/`learned` | `seed`: từ YAML viết tay |
 | org_id | FK, null | null = dùng chung mọi org; cột có sẵn để tách sau ([Q-008](OPEN_QUESTIONS.md)) |
-| status | enum `learning`/`auto`/`relearning`/`disabled` | Vòng đời theo ADR-010 |
+| status | enum `learning`/`auto`/`relearning`/`disabled` | Vòng đời theo ADR-010; `disabled` + `settings.merged_into` khi bị gộp (`python -m specsnap.cli consolidate-templates`, ADR-018). `settings.vision_spec`: bộ nhớ Vision theo tên dòng ([ADR-019](DECISIONS.md)). `settings.overrides` (chỉ seed): lớp đè FieldSpec học từ review, hiện chỉ khóa `rounding`; `settings.rounding_evidence`: các cách làm tròn còn khả dĩ theo trường ([ADR-020](DECISIONS.md)) |
 | fingerprint | jsonb | Chữ neo/tiêu đề, màu chủ đạo, tỉ lệ khung, chữ ký cấu trúc, hình học tương đối |
 | embedding | blob, null | Tùy chọn cho so khớp loại màn hình (tính độ tương đồng trong ứng dụng; không dùng pgvector) |
 | settings | jsonb | `n`, `k`, `audit_rate`, `match_accept` (mặc định `n=5, k=5, audit_rate=0.05–0.10`) |
@@ -217,6 +217,9 @@ Từ [ADR-010](DECISIONS.md), mỗi profile nhãn được nạp thành một **
 | timings_ms | jsonb | Thời gian từng bước |
 | artifacts | jsonb | Object key của ảnh nắn, ảnh crop |
 | final | jsonb, null | Giá trị cuối khách nên dùng `{in, out, source: "auto"\|"human"}`; điền khi `accepted` hoặc sau review |
+| text_lines, profile_source | jsonb / text, null | Dòng OCR cụm chính + profile đã dùng (migration 0002, để học) |
+| vision | jsonb, null | Vision đọc mọi dòng `{screen_title, rows, in_guess, out_guess}` khi chạy bóng ([ADR-019](DECISIONS.md), migration 0003) — học bộ nhớ tên dòng khi có review |
+| shadow | jsonb, null | Kết quả chấm đồng thuận lúc xử lý (`rules`, `agree`, `would_accept`, `values`, `template_status`) — không đổi `decision`; `python -m specsnap.cli shadow-report` |
 
 ### `reviews`
 | Cột | Kiểu | Ghi chú |
@@ -225,7 +228,7 @@ Từ [ADR-010](DECISIONS.md), mỗi profile nhãn được nạp thành một **
 | job_id | FK | |
 | kind | enum `confirm`/`correct` | Xác nhận đúng hay sửa số ([API.md §5.5](API.md#55-post-v1extractionsidreview--xác-nhận-hoặc-sửa-giá-trị)) |
 | values | jsonb | `{in: 6980, out: 4684}` |
-| learning_outcome | enum, null | `reinforced`/`learned`/`unlocalized`/`conflict` |
+| learning_outcome | text, null | `reinforced`/`learned`/`linked`/`unlocalized`/`ambiguous` (cũ: `conflict`/`recorded`, trước ADR-018) |
 | reviewer | text | Do khách gửi |
 | note | text | |
 | created_at | timestamptz | |
@@ -303,6 +306,8 @@ Volume chứa `data/specsnap.db` và `data/objects/` phải bền vững (mount 
 | `SPECSNAP_MAX_UPLOAD_MB` | `15` | |
 | `SPECSNAP_WORKER_CONCURRENCY` | `2` | |
 | `SPECSNAP_JOB_TIMEOUT_S` | `60` | |
+| `SPECSNAP_MATCH_SELECT` | `false` | Luồng chỉ-có-ảnh ([ADR-015](DECISIONS.md)) |
+| `SPECSNAP_CONFIDENCE_SHADOW` | `false` | Chấm tin cậy chạy bóng: thêm một lượt Vision / ảnh khi cổng Vision mở; ghi "lẽ ra tự duyệt", không đổi quyết định ([ADR-019](DECISIONS.md)) |
 | `SPECSNAP_ENABLE_UI` | `true` | Phục vụ giao diện kiểm thử tĩnh tại `/ui` ([API.md §10](API.md)); tắt ở môi trường production |
 | `SPECSNAP_OCR_B_PROVIDER` | `none` / `anthropic` / `openai` | |
 | `SPECSNAP_OCR_B_API_KEY` | (secret) | |
@@ -328,7 +333,7 @@ Mẫu đầy đủ sẽ nằm trong `.env.example` (Giai đoạn 1).
 | `specsnap_webhook_failures_total` | |
 | `specsnap_template_status{status}` | Số template theo trạng thái `learning/auto/relearning` |
 | `specsnap_template_correction_rate{template}` | Tỉ lệ khách sửa số trên cửa sổ gần nhất — tăng ở template `auto` = drift/học sai, cảnh báo |
-| `specsnap_learning_outcome_total{outcome}` | `reinforced/learned/unlocalized/conflict` |
+| `specsnap_learning_outcome_total{outcome}` | `reinforced/learned/linked/unlocalized/ambiguous` |
 | `specsnap_unknown_screen_total` | Tốc độ xuất hiện loại màn hình lạ |
 
 Log JSON có `job_id`, `org_id`, `label` ở mọi dòng.

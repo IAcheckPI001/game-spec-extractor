@@ -1,11 +1,11 @@
 # Trạng thái dự án
 
-> Cập nhật lần cuối: 2026-12-04 bởi claude (đồng bộ tài liệu với hiện trạng pipeline v1)
+> Cập nhật lần cuối: 2026-12-07 bởi codex (đánh giá trích IN/OUT và đối chiếu Sonnet với vòng học Bill)
 > File này **ghi đè** — luôn phản ánh hiện tại. Lịch sử nằm trong [log/](log/).
 
 ## Giai đoạn hiện tại
 
-**Giai đoạn 1 — Khung dịch vụ** (phần lớn xong): API + hàng chờ bền (SQLite) + worker + janitor + `/ui`; 100 test. Còn: webhook, `image_url`, pre-commit, kiểm chứng Docker.
+**Giai đoạn 1 — Khung dịch vụ** (phần lớn xong): API + hàng chờ bền (SQLite) + worker + janitor + `/ui`; 133 test. Còn: webhook, `image_url`, pre-commit, kiểm chứng Docker.
 
 **Giai đoạn 2/2b — đang làm**: pipeline v1 chạy thật (RapidOCR toàn ảnh, `row_anchor`/`positional`, nhận dạng loại màn hình, Vision LLM sau cổng, vòng học v1) nhưng **chưa cắt màn hình, chưa chấm tin cậy → luôn `needs_review`**. Hiện trạng từng bước: [PIPELINE.md §0](../PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04). Thiết kế theo [ADR-010](../DECISIONS.md) và [ADR-011](../DECISIONS.md).
 
@@ -18,12 +18,12 @@
 ## Tiếp theo (theo thứ tự ưu tiên)
 
 1. Hoàn tất Giai đoạn 1: kiểm chứng `docker compose up` trên máy có Docker; webhook có chữ ký + retry; pre-commit; (tùy) artifacts, `image_url` — [ROADMAP §3](../ROADMAP.md#giai-đoạn-1--khung-dịch-vụ-tuần-2)
-2. ~~Lưu ảnh kiểm thử~~ — xong: 12 ảnh / 6 loại trong `datasets/` (xem [datasets/README.md](../../datasets/README.md)); xin khách xác nhận đáp án `proposed`/`ambiguous` và file gốc
+2. ~~Lưu ảnh kiểm thử~~ — hiện có 24 ảnh trong 6 thư mục, 5 ảnh có đáp án `confirmed` (xem [datasets/README.md](../../datasets/README.md)). Xin khách xác nhận đáp án còn mở và cung cấp file gốc.
 3. ~~Spike Giai đoạn 2b~~ — xong: định vị ngược khả thi (trừ keno: OCR không đọc được font điểm ảnh); nhận dạng loại bằng chữ+cấu trúc chưa đủ. Làm **Giai đoạn 2** (cắt/nắn màn hình, OCR, locator) trước, rồi spike lại nhận dạng loại — [ROADMAP 2b](../ROADMAP.md), [nhật ký](log/2026-12-03-claude-screen-type-learning-design.md)
 4. Giai đoạn 2 (đang làm, lát cắt đầu xong): pipeline v1 chạy thật cho `lol`. `positional` + profile bảng đỏ/Meters/slot_audit xong. Còn: cắt/nắn màn hình + quality gate, `table_cell` + bộ đọc số keno, nhận dạng loại màn hình
    - Cờ thử nghiệm `SPECSNAP_STICKER_MASK` (off/shadow/on, mặc định off) tô đen tem QR — [ADR-014](../DECISIONS.md); chờ số liệu nhiều ảnh để xác nhận.
    - Luồng chỉ-có-ảnh sau cờ `SPECSNAP_MATCH_SELECT` (match chọn profile, lạ → Vision tổng quát) — [ADR-015](../DECISIONS.md); Vision keno đã chạy thật (8/12 trường đúng, 0 sai im lặng); cần ảnh ngoài mẫu để đo `match` thật.
-   - Vòng học v1 xong (bước 2): định vị ngược + rule + hồi quy + đếm `learning → auto` — [ADR-016](../DECISIONS.md). Tiếp: chấm tin cậy để `auto` thật sự `accepted`, lấy mẫu kiểm tra, xử lý lại ảnh sau khi học.
+   - Vòng học v1 xong (bước 2): định vị ngược + rule + hồi quy + đếm `learning → auto` — [ADR-016](../DECISIONS.md). Gỡ mơ hồ xong 2026-12-04 ([ADR-017](../DECISIONS.md)): chọn ô khi số khớp nhiều ô, khớp trọn nhãn, tự sinh `exclude_rows`; màn hình "RECORD > CURRENT DATA" học được và ảnh mới cùng loại tự trích đúng. Kiểm duyệt đợt test 102 ảnh xong ([nhật ký](log/2026-12-04-claude-test-run-100-audit.md)). ADR-018 xong ([nhật ký](log/2026-12-04-claude-template-store-replay.md)): nhiều dấu vân tay, `linked`, tách seed / xung đột, gộp gần trùng; replay 102 ảnh: đúng cả hai 41 → 46, template 29 → 20, sai im lặng 9 → 11. Đã chạy `consolidate-templates --apply` trên `data/specsnap.db` (chủ dự án cho phép): 12/29 template học gộp → còn 18 template học đang dùng (2 `auto`, 16 `learning`); bản sao trước khi gộp ở `data/backups/specsnap-before-consolidate-2026-12-04.db`. **Chờ chủ dự án**: xác nhận quy tắc làm tròn (đáp án bỏ phần lẻ ở cả loại không phải LoL — lệch ADR-007). Spike "Vision đọc trước, OCR kiểm chứng" xong ([nhật ký](log/2026-12-04-claude-vision-first-spike.md)): Vision đọc ra đáp án 90/102 ảnh; phát lại theo tên dòng đúng 36 (hiện tại 46) nhưng **28 ảnh đủ điều kiện tự duyệt, sai 0** → đo đồng thuận OCR template + Vision trên replay: **36/102 ảnh đạt, sai 0** (cả 8 ca template trả sai đều bị chặn) → **ADR-019 xong** ([nhật ký](log/2026-12-04-claude-confidence-shadow.md)): chấm tin cậy v1 chạy bóng (`SPECSNAP_CONFIDENCE_SHADOW=true` + cổng Vision mở), migration 0003 đã áp vào `data/specsnap.db`; replay code thật: đồng thuận 31/102, sai 0. Đã ghi nhận 49 ca chạy bóng được review trong DB dev ngày 2026-12-07. Tiếp tục đo trên ảnh mới theo ADR-019. **ADR-020 xong** ([nhật ký](log/2026-12-04-claude-rounding-learning.md)): sửa chỉ khác làm tròn → học `rounding` (seed qua lớp đè DB), `drop_fraction`, hồi quy chặt; đã chạy `relearn-rounding --apply` trên `data/specsnap.db` (chủ dự án cho phép; bản sao `data/backups/specsnap-before-relearn-rounding-2026-12-04.db`): 2 template học + seed `meters`, `slot_audit` → OUT `truncate`; `red_numeric` mâu thuẫn YAML (`none` vs người dùng bỏ phần lẻ), giữ nguyên. **Chờ chủ dự án**: xác nhận làm tròn của `red_numeric` (Q-010). Kiểm duyệt toàn bộ 139 job đã test ([nhật ký](log/2026-12-04-claude-test-db-audit.md)): lần đầu đúng cả hai 57/139, không cải thiện theo thời gian; 22/27 template học là `positional` dễ vỡ vì `row_anchor` lấy ô phải cùng của hàng (màn hình nhiều cột như Bill) → đề xuất `row_anchor` "số kế sau nhãn" (Bill thử: OUT 2 → 11/18). Đã sửa 2 review LoL MISC xác nhận OUT là số cent thô (chủ dự án chốt OUT = 3893 theo ADR-006): tắt `tpl_01M906EDY9…`, màn này về seed `lol` (bản sao `data/backups/specsnap-before-lol-fix-2026-12-04.db`). Tiếp theo (đo bằng `eval/replay.py`): P2 đơn vị/làm tròn ở màn hình lạ, rule tổng quát hơn `positional`, P3 OCR (cắt màn hình, engine thứ hai), chấm tin cậy.
    - Giao diện kiểm thử `/ui` xong (2026-12-03): upload, bảng IN/OUT sửa tại chỗ, zoom + khung ô, lọc, phân trang, Xác nhận/Chỉnh sửa — [API.md §9](../API.md), [nhật ký](log/2026-12-03-claude-test-ui.md). Chạy luồng thật cần `SPECSNAP_MATCH_SELECT=true`. Còn: `bbox` đang là pixel `[x0,y0,x1,y1]` trên ảnh gốc (lệch hợp đồng tỉ lệ trong API.md) — chốt khi làm cắt màn hình.
 5. ~~Sửa điểm nghẽn worker~~ — xong 2026-12-04 ([nhật ký](log/2026-12-04-claude-sync-pipeline-docs.md)): hạn chót hợp tác, Vision đọc song song, cache template tự học. Còn mở: đo thông lượng OCR khi `worker_concurrency > 1` (khóa engine chung) trước khi quyết định tách engine/tiến trình
 6. (Song song, phía khách) thu thập ảnh + đáp án cho `keno`, `lol`
@@ -40,6 +40,10 @@
 | Giá trị `n`, `k`, `audit_rate`; template dùng chung org | Số liệu pilot / khách | [Q-009](../OPEN_QUESTIONS.md), [Q-008](../OPEN_QUESTIONS.md) |
 
 ## Số liệu eval mới nhất
+
+Kiểm tra trực tiếp DB dev ngày 2026-12-07 ghi nhận 49 job có kết quả chạy bóng đã review. Có 10 ca đồng thuận, sai 1 do phần lẻ của Meters, và 3 ca đủ điều kiện tự duyệt giả lập, sai 0. Trên ảnh Bill vừa kiểm tra, OCR đọc được cả hai số. Hai template đứng đầu đã học cùng cặp nhãn Vision nhưng dùng hai vị trí OUT khác nhau. Bước tiếp theo là thử định vị theo nhãn trên ảnh Bill ngoài mẫu. [Phép thử và đối chiếu 13 job Bill](log/2026-12-07-codex-bill-vision-learning.md)
+
+Ngày 2026-12-07, chạy lại luồng chỉ gửi ảnh với Vision tắt. Matcher nhận đúng loại trên 24/24 ảnh có mặt trong kho seed. Replay 102 ảnh đã review cho kết quả lần đầu đúng IN 65/102, OUT 51/102, cả hai 46/102. Có 31 ảnh đồng thuận OCR–Vision, trong đó 9 ảnh đủ điều kiện tự duyệt chạy bóng, sai quan sát được 0. Bước đo tiếp theo là kiểm tra cách chọn số kế sau nhãn trên ảnh Bill từ máy hoặc phiên chụp khác. [Phương pháp và giới hạn](log/2026-12-07-codex-image-extraction-assessment.md)
 
 | Nhãn | Ngày | accepted_precision | coverage | field_accuracy | Ghi chú |
 |---|---|---|---|---|---|

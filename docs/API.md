@@ -109,22 +109,40 @@ Sửa lại số đúng (người dùng chỉ cần gửi hai số):
 ```
 Chỉ được gửi một trong `confirmed: true` hoặc `values`.
 
+Chọn ô khi số khớp nhiều ô ([ADR-017](DECISIONS.md)) — tùy chọn, chỉ cần sau khi một review trả `learning.outcome = "ambiguous"`:
+```json
+{ "values": { "in": 19065, "out": 10356 }, "cells": { "in": 3, "out": 5 } }
+```
+- `cells.<in|out>` = `learning.candidates.<in|out>[].line` (chỉ số dòng trong `text_lines` đã lưu của job). Gửi một hoặc cả hai khóa.
+- Server kiểm: dòng có thật, IN và OUT không cùng một ô, số gửi khớp chữ OCR trong ô đó theo đúng một cách hiểu (đọc thẳng / ÷100, có xét làm tròn). Sai → `400 invalid_param`, `param` = `cells.in` | `cells.out` | `cells`; **không ghi review**.
+- Ô hợp lệ → hệ thống chỉ định vị trong ô đó, suy ra đơn vị và rule như bình thường (`learned` / `linked` / ...).
+
 Response: `Extraction` đã cập nhật (`result.source = "human"`, `review.status = "done"`) kèm `learning`:
 
 | `learning.outcome` | Nghĩa |
 |---|---|
 | `reinforced` | Xác nhận đúng, mẫu được củng cố (tính vào `n` lần) |
-| `learned` | Số sửa được định vị trên ảnh, hệ thống đã tạo/cập nhật template |
+| `learned` | Số sửa được định vị trên ảnh, hệ thống đã tạo/cập nhật template. `reason` cho biết trường hợp đặc biệt ([ADR-018](DECISIONS.md)): `forked_from_seed:<nhãn>` (job dùng seed: tách template học riêng, seed không đổi), `split_after_conflict:<template_id>` (rule mới mâu thuẫn mẫu cũ của template đã dùng: học template riêng, template cũ giữ nguyên + mẫu `conflict`), `merged_into_similar` (thêm phiên bản cho template học gần giống thay vì tạo mới), `rounding:<trường>=<cách>` (sửa chỉ khác cách làm tròn, VD `11921.95 → 11921`: template học thêm phiên bản, seed ghi lớp đè `settings.overrides`; không tạo template — [ADR-020](DECISIONS.md)) |
+| `linked` | Một template **sẵn có** trích đúng từng số người dùng gửi (màn hình đã biết nhưng không được nhận ra): mẫu được gắn vào template đó (cộng dấu vân tay), job xử lý lại theo template đó; không tạo template mới ([ADR-018](DECISIONS.md)) |
+| `rounding_conflict` | Số sửa chỉ khác **cách làm tròn** nhưng trái cách template đã chốt (YAML / rule học trước) hoặc trượt hồi quy chặt → không sửa rule, mẫu `conflict` ([ADR-020](DECISIONS.md)); `reason = rounding:<trường>` hoặc `rounding_regression` |
+| `rounding_pending` | Số sửa chỉ khác cách làm tròn nhưng chưa đủ bằng chứng để đổi rule → ghi mẫu `corrected` + bằng chứng ([ADR-020](DECISIONS.md)) |
 | `unlocalized` | Số gửi **không khớp ô nào OCR đọc được** (có thể gõ nhầm) → lưu số làm kết quả của job nhưng **không dùng để học** |
-| `conflict` | Quy tắc mới mâu thuẫn với các mẫu đã xác nhận trước đó → không tự cập nhật, cần người nội bộ xem |
-| `ambiguous` | Số gửi khớp **nhiều** ô/cách hiểu (VD cùng số ở hai cột, hoặc vừa dollar vừa cent) → không học, mẫu lưu trạng thái `ambiguous` |
-| `recorded` | Job dùng template seed (YAML): mẫu và bộ đếm được ghi nhưng template seed không tự sửa |
+| `conflict` | *(Không còn sinh ra từ ADR-018 — nay là `learned` + `split_after_conflict`; review cũ có thể mang giá trị này)* |
+| `ambiguous` | Số gửi khớp **nhiều** ô/cách hiểu (VD cùng số ở hai cột, hoặc vừa dollar vừa cent) → chưa học, mẫu lưu trạng thái `ambiguous`; kèm `learning.candidates` để người dùng chọn ô rồi gửi lại với `cells` |
+| `recorded` | *(Không còn sinh ra từ ADR-018 — nay là `learned` + `forked_from_seed`; review cũ có thể mang giá trị này)* |
 
-`learning` còn có `template_id`, `template_status`, `reason` (khi không học: `no_text_lines`, `value_not_read_by_ocr`, `value_matches_several_cells`, `cannot_derive_rule`, `regression_failed`, `seed_template_not_auto_edited`) và `template_version` (khi `learned`).
+`learning` còn có `template_id`, `template_status`, `reason` (khi không học: `no_text_lines`, `value_not_read_by_ocr`, `value_matches_several_cells`, `cannot_derive_rule`; khi `learned`: xem bảng trên) và `template_version` (khi `learned` / `linked`, `null` nếu gắn vào seed). Khi job có lần đọc Vision mọi dòng (chạy bóng, [ADR-019](DECISIONS.md)): `learning.vision` = kết quả học bộ nhớ Vision theo tên dòng của template — `learned` / `narrowed` / `reset` / `partial` / `unreadable`.
 
-> **Xử lý lại sau `learned` (đã có)**: ngay trong response của `/review`, job được xử lý lại **đồng bộ** bằng template vừa học trên `text_lines` đã lưu (không chạy lại OCR/Vision): `revision + 1`, `fields` thay bằng kết quả mới (lý do `reprocessed_after_learning`), check `reprocessed` ghi số cũ, `screen.confirmation_required = true` để xác nhận lại; `learning.reprocessed = true`. Chỉ áp dụng nếu template mới cho ra đúng số đã xác nhận. Gửi lại `values` trùng số máy vừa đọc (sai khác làm tròn chấp nhận được) được coi là **xác nhận** (`reinforced`), không học lại. Chưa có webhook `extraction.reprocessed` và chưa xử lý lại các job `pending` khác cùng loại màn hình.
+`learning.candidates` (chỉ khi `ambiguous`), mỗi trường mơ hồ một danh sách:
+```json
+{ "in": [ { "line": 3, "text": "1906500", "row": "TOTAL IN", "units": ["cent"], "bbox": [410, 92, 520, 112] },
+          { "line": 9, "text": "19065", "row": "TOTAL IN COIN", "units": ["dollar"], "bbox": [430, 205, 500, 225] } ] }
+```
+`units`: cách hiểu khớp số đã gửi (`dollar` = đọc thẳng, `cent` = ÷100). `bbox`: như `Field.bbox` (v1 là pixel `[x0,y0,x1,y1]` trên ảnh gốc). Hai trường cùng khớp một ô → cả hai đều có danh sách.
+
+> **Xử lý lại sau `learned` / `linked` (đã có)**: ngay trong response của `/review`, job được xử lý lại **đồng bộ** bằng template vừa học trên `text_lines` đã lưu (không chạy lại OCR/Vision): `revision + 1`, `fields` thay bằng kết quả mới (lý do `reprocessed_after_learning`), check `reprocessed` ghi số cũ, `screen.confirmation_required = true` để xác nhận lại; `learning.reprocessed = true`. Chỉ áp dụng nếu template mới cho ra đúng số đã xác nhận. Gửi lại `values` **đúng bằng** số máy vừa trả được coi là **xác nhận** (`reinforced`), không học lại; chỉ khác cách làm tròn → học cách làm tròn ([ADR-020](DECISIONS.md)). Chưa có webhook `extraction.reprocessed` và chưa xử lý lại các job `pending` khác cùng loại màn hình.
 >
-> **Trạng thái cài đặt (v1)**: đã có định vị ngược, suy ra rule (`row_anchor`/`positional`, dollar/cent), kiểm tra hồi quy, đếm `learning → auto`. **Chưa có**: webhook `extraction.reprocessed`, lấy mẫu kiểm tra 5–10% ở `auto`, và `auto` **chưa** làm job được `accepted` (cần chấm tin cậy). `GET /v1/admin/templates` đã có; `/samples` và `/settings` chưa.
+> **Trạng thái cài đặt (v1)**: đã có định vị ngược, suy ra rule (`row_anchor`/`positional`, dollar/cent), kiểm tra hồi quy, đếm `learning → auto`. **Chưa có**: webhook `extraction.reprocessed`, lấy mẫu kiểm tra 5–10% ở `auto`, và `auto` **chưa** làm job được `accepted` — chấm tin cậy v1 mới chạy bóng ([ADR-019](DECISIONS.md)): check `confidence_shadow` (`passed` = hai nguồn đồng thuận, `detail` có luật đạt và "lẽ ra tự duyệt"), quyết định không đổi. `GET /v1/admin/templates` đã có; `/samples` và `/settings` chưa.
 
 Khi `learned`: hệ thống để AI phân tích lý do sai, sửa template, kiểm tra hồi quy rồi **xử lý lại cùng ảnh** (`revision` + 1). Kết quả mới được gửi qua webhook `extraction.reprocessed` với `confirmation_required: true` để người dùng xác nhận lại.
 
@@ -214,7 +232,7 @@ Danh sách nhãn đang `active` (key test thấy cả `draft`). Với [ADR-010](
   "status": "accepted",           // accepted | needs_review | unreadable
   "source_row": "CASHOUT",        // anchor đã khớp; null nếu định vị theo vị trí (không có chữ nhãn)
   "bbox": [0.62, 0.41, 0.12, 0.04], // [x, y, w, h] tỉ lệ 0..1 trên màn hình đã nắn, để UI khoanh ô (xem lưu ý v1 bên dưới)
-  "rounding": "truncate",         // none | truncate | round_half_up | unknown
+  "rounding": "truncate",         // none | truncate | round_half_up | drop_fraction | unknown
   "reasons": []                   // VD ["ocr_sources_disagree: 4684.10 vs 4664.10", "rounding_unknown"]
 }
 ```
@@ -293,7 +311,8 @@ Trang tĩnh nội bộ (`src/specsnap/ui/index.html`, bật/tắt bằng `SPECSN
 - `{"confirmed": true}` **chỉ** dùng khi số trên ô bằng đúng giá trị **máy đọc** (`fields.in/out.value`, cả hai khác `null`). Server lấy giá trị từ `fields`, không phải `result`; nên sau khi người dùng đã sửa một lần (`result.source = "human"`), bấm xác nhận lại số khác `fields` phải gửi `values`.
 - Mọi trường hợp còn lại (đổi số, ô `null`, màn hình lạ, ảnh bị từ chối) → `{"values": {"in": n, "out": n}}`, **cả hai khóa**, số không âm.
 - Trạng thái "đã duyệt" của UI = `review.status = "done"` **hoặc** (`decision = "accepted"` và `screen.confirmation_required = false`). Hiện pipeline v1 chưa tự `accepted` nên mọi dòng ban đầu đều "Cần kiểm tra".
-- `learning.outcome` được hiển thị cho người dùng (xem bảng §5.5).
+- `learning.outcome` được hiển thị cho người dùng (xem bảng §5.5); `linked` → "Đã nhận ra loại màn hình đã học", `learned` kèm `reason` tách seed / tách khi xung đột / gộp hiện thêm một câu giải thích.
+- `ambiguous` kèm `candidates` → UI hiện danh sách ô dạng nút ("TOTAL IN · 1906500 ÷100") và khung nét đứt trên ảnh phóng to; người dùng bấm một ô cho mỗi trường rồi "Học với ô đã chọn" → gửi lại `{"values": ..., "cells": ...}`. Danh sách ứng viên chỉ giữ trong bộ nhớ trang: tải lại trang thì bấm Chỉnh sửa → Xác nhận để nhận lại.
 
 **API phát sinh cho giao diện này** (đều tương thích `/v1`)
 
@@ -304,10 +323,13 @@ Trang tĩnh nội bộ (`src/specsnap/ui/index.html`, bật/tắt bằng `SPECSN
 | `GET /v1/extractions`: thêm `review_status` | Lọc cần xác nhận / đã tự duyệt / đã xác nhận (trước chỉ có `decision`) |
 | `GET /v1/extractions`: `label` theo nhãn hiệu lực, thêm `label=other` | Luồng chỉ-có-ảnh không có `job.label`; nhãn nằm ở `profile_source` |
 | `Extraction.label` = nhãn hiệu lực | Khớp mô tả trong schema (gợi ý client **hoặc** template seed) |
+| `POST /review`: thêm `cells`; `learning.candidates` khi `ambiguous` (ADR-017) | Người dùng chọn ô khi số khớp nhiều ô để hệ thống học được |
+| `POST /review`: `learning.outcome = linked`; `reason` khi `learned`; bỏ `recorded`/`conflict` (ADR-018) | Gắn mẫu vào template sẵn có thay vì học template trùng; tách template khi seed sai / khớp nhầm |
+| `checks[confidence_shadow]`; `learning.vision` (ADR-019, khi `SPECSNAP_CONFIDENCE_SHADOW=true`) | Chấm tin cậy chạy bóng: ghi "lẽ ra tự duyệt", decision không đổi |
 
 **Điều kiện để thấy luồng thật**: không có `label`, pipeline chỉ chạy thật khi `SPECSNAP_MATCH_SELECT=true` (ADR-015); thiếu cờ này mọi ảnh rơi về pipeline giả (ô IN/OUT trống, người dùng tự nhập). Ảnh lạ chỉ qua Vision LLM khi `SPECSNAP_ALLOW_EXTERNAL_LLM=true` và có `anthropic_api_key` (ADR-013): **ảnh rời khỏi máy chủ**, chỉ bật khi được phép (Q-005). Khuyến nghị tạo key riêng cho UI với `--rate 600`.
 
-**Hạn chế đã biết**: ảnh HEIC trình duyệt không hiển thị (UI báo, vẫn sửa số được); ảnh hết hạn lưu (`410`) hiện thông báo thay ảnh; chưa có `image_url`, webhook; chưa có xử lý lại ảnh sau `learned`.
+**Hạn chế đã biết**: ảnh HEIC trình duyệt không hiển thị (UI báo, vẫn sửa số được); ảnh hết hạn lưu (`410`) hiện thông báo thay ảnh; chưa có `image_url`, webhook.
 
 ## 10. Phiên bản API
 

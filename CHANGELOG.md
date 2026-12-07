@@ -13,6 +13,8 @@
 - Giai đoạn 1: khung dịch vụ chạy được với pipeline giả (luôn `needs_review`): `POST/GET/list/cancel/review /v1/extractions`, `GET /v1/labels`, admin API key, CLI `create-key`, hàng chờ bền trong SQLite, worker (retry/timeout), janitor (dọn dữ liệu, sao lưu), migration Alembic `0001`, `Dockerfile`/`docker-compose.yml` (chưa chạy thử).
 
 - Giao diện kiểm thử `/ui` (tắt bằng `SPECSNAP_ENABLE_UI=false`): upload ảnh, bảng IN/OUT sửa tại chỗ, phóng to ảnh có khung ô, lọc nhãn/trạng thái, phân trang 20 dòng/trang, nút Xác nhận/Chỉnh sửa. Xem [API.md §9](docs/API.md).
+- Học khi số khớp nhiều ô (ADR-017): `POST /review` nhận `cells` (ô người dùng chọn); review `ambiguous` trả `learning.candidates`. `/ui` cho chọn ô bằng nút hoặc bấm khung trên ảnh.
+- Học (ADR-018): `learning.outcome = linked` — số sửa mà một template sẵn có trích đúng → gắn mẫu vào template đó thay vì học template trùng; `learning.reason` khi `learned`: `forked_from_seed:<nhãn>`, `split_after_conflict:<id>`, `merged_into_similar`. CLI `python -m specsnap.cli consolidate-templates [--apply]` gộp template học trùng. `eval/replay.py` phát lại đợt test đã review.
 - API: `GET /v1/extractions/{id}/artifacts/original` (trả thẳng ảnh gốc; `screen`/`crop_*` chưa có); `GET /v1/extractions` thêm `offset`, `total`, `review_status` và `label=other`.
 
 ### Changed
@@ -20,4 +22,9 @@
 - Thiết kế lưu trữ (ADR-011): dùng SQLite (WAL) + thư mục ảnh cục bộ, hàng chờ trong bảng job; hoãn Redis, PostgreSQL, MinIO. Thêm chính sách dọn dữ liệu và sao lưu định kỳ.
 - Thiết kế API: `label` trong `POST /v1/extractions` chuyển từ **bắt buộc** sang **tùy chọn** (ADR-010). `unknown_label` / `label_mismatch` chỉ xảy ra khi client có gửi `label`.
 - Job quá `job_timeout_s` ghi `error.code = "job_timeout"` (trước là `TimeoutError`). Pipeline tự dừng ở bước kế tiếp khi quá hạn thay vì chạy tiếp ngầm sau khi job đã được thử lại.
+- Locator `row_anchor`: trong các dòng ngang điểm, dòng khớp trọn nhãn thắng (không còn `ambiguous_row` giữa `TOTAL IN` và `TOTAL IN COIN`); `exclude_rows` loại được dòng khi ngang điểm. Template tự học tự sinh `exclude_rows` (ADR-017).
 - Vision LLM: các lần đọc độc lập của một ảnh chạy song song (độ trễ ≈ một lần gọi thay vì cộng dồn).
+- Học cách làm tròn (ADR-020): sửa chỉ khác cách làm tròn (VD `11921.95 → 11921`) nay học `rounding` cho template thay vì bị coi là xác nhận — template học thêm phiên bản, seed ghi lớp đè `settings.overrides` (YAML không đổi). Giá trị `rounding` mới `drop_fraction`; template học mới dùng nó khi chưa rõ cắt hay làm tròn (trước là `unknown`, nay `4684.10 → 4684`). Outcome mới `rounding_conflict`, `rounding_pending`. CLI `python -m specsnap.cli relearn-rounding [--apply]`.
+- Chấm tin cậy v1 **chạy bóng** (ADR-019, `SPECSNAP_CONFIDENCE_SHADOW`, mặc định tắt): Vision đọc mọi dòng song song với OCR; ghi "lẽ ra tự duyệt" khi OCR template và Vision đồng thuận (check `confidence_shadow`, `extraction_results.shadow`); quyết định không đổi. Review học thêm bộ nhớ Vision theo tên dòng (`learning.vision`). CLI `python -m specsnap.cli shadow-report`. Migration `0003`.
+- Nhận dạng loại màn hình: mỗi template so khớp bằng nhiều dấu vân tay (lúc tạo + mẫu đã xác nhận); seed cũng được cộng dấu vân tay từ mẫu tốt (ADR-018).
+- Review không còn trả `recorded` (sửa số trên seed → tách template học riêng) và `conflict` (trượt hồi quy → học template riêng, template cũ giữ nguyên).

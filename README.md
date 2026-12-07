@@ -1,30 +1,163 @@
-# SpecSnap (game-spec-extractor)
+# SpecSnap
 
-Dịch vụ API độc lập trích xuất giá trị **`IN` / `OUT`** từ ảnh chụp màn hình máy chơi game, theo **nhãn (label)** do khách hàng gắn kèm. Mỗi giá trị trả về đi kèm **độ tin cậy** và quyết định `accepted` / `needs_review` / `rejected` — dịch vụ không tin tuyệt đối vào OCR/AI.
+Dịch vụ API nhận **ảnh** chụp màn hình máy chơi game, tự nhận dạng loại màn hình và trích xuất **hai giá trị `IN` và `OUT`**. Mỗi kết quả kèm độ tin cậy và một quyết định: `accepted`, `needs_review` hoặc `rejected`.
 
-Xác thực bằng API key kiểu OpenAI: `Authorization: Bearer sk-live-...`.
+Người dùng xác nhận hoặc sửa số. Hệ thống học từ đó để lần sau cùng loại màn hình được trích đúng hơn. Xác thực bằng API key kiểu OpenAI: `Authorization: Bearer sk-live-...`.
 
-## Trạng thái
+> **Trạng thái:** Giai đoạn 2/2b. Pipeline v1 chạy thật (RapidOCR, locator, nhận dạng loại màn hình, Vision LLM, vòng học) nhưng **chưa chấm tin cậy chính thức nên kết quả luôn là `needs_review`**. Chi tiết: [STATUS.md](docs/progress/STATUS.md).
 
-Đang ở **Giai đoạn 0–1** (đặc tả & khung dịch vụ). Xem [docs/progress/STATUS.md](docs/progress/STATUS.md).
+## Nguyên tắc cần biết
 
-## Tài liệu
+- Chỉ trích xuất `IN` và `OUT`, chỉ từ vùng màn hình máy (không đọc QR, nhãn dán, viền).
+- Hệ thống không tự suy ra con số. Không chắc thì trả `needs_review`.
+- Số bạn xác nhận hoặc sửa chỉ dùng để học và làm đáp án đánh giá, không điền vào ảnh khác.
+- Gửi `label` là tùy chọn. Không gửi thì hệ thống tự nhận dạng.
 
-| Tài liệu | Nội dung |
+## Yêu cầu
+
+- Python 3.12
+- Windows, Linux hoặc macOS. Hướng dẫn dưới đây dùng PowerShell trên Windows.
+- Docker và uv không bắt buộc. Bản Docker chưa được chạy thử.
+
+## Cài đặt và khởi chạy
+
+**1. Tạo môi trường và cài thư viện**
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -e ".[dev]"
+```
+
+**2. Tạo file cấu hình**
+
+```powershell
+Copy-Item env.example .env
+```
+
+Sửa `.env`. Ít nhất hãy đổi `SPECSNAP_KEY_PEPPER` thành một chuỗi ngẫu nhiên dài. Đổi giá trị này thì mọi API key cũ mất hiệu lực. Các biến chính:
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `SPECSNAP_DATA_DIR` | `data` | Thư mục chứa `specsnap.db` và `objects/` |
+| `SPECSNAP_KEY_PEPPER` | (phải đổi) | Bí mật dùng băm API key |
+| `SPECSNAP_MAX_UPLOAD_MB` | `15` | Dung lượng ảnh tối đa |
+| `SPECSNAP_WORKER_CONCURRENCY` | `2` | Số job xử lý song song |
+| `SPECSNAP_JOB_TIMEOUT_S` | `60` | Thời gian tối đa mỗi job. Nên đặt từ 90 trở lên khi bật Vision |
+| `SPECSNAP_RUN_WORKER` / `SPECSNAP_RUN_JANITOR` | `true` | Đặt `false` để chạy worker hoặc janitor tách riêng |
+| `SPECSNAP_MATCH_SELECT` | `false` | `true` cho phép gửi ảnh không có nhãn và chạy pipeline thật |
+| `SPECSNAP_ALLOW_EXTERNAL_LLM` | `false` | Bật Vision LLM (ảnh sẽ rời máy chủ), cần thêm `SPECSNAP_ANTHROPIC_API_KEY` |
+| `SPECSNAP_STICKER_MASK` | `off` | Tô đen tem QR: `off`, `shadow`, `on` |
+| `SPECSNAP_CONFIDENCE_SHADOW` | `false` | Chấm tin cậy chạy bóng, tốn thêm một lượt Vision cho mỗi ảnh |
+
+Danh sách đầy đủ nằm trong [env.example](env.example).
+
+**3. Tạo cơ sở dữ liệu (SQLite)**
+
+```powershell
+.venv\Scripts\alembic.exe upgrade head
+```
+
+Chạy lại lệnh này mỗi khi cập nhật code có thêm migration.
+
+**4. Tạo API key**
+
+```powershell
+.venv\Scripts\python.exe -m specsnap.cli create-key --name dev --env test
+```
+
+Key chỉ hiện **một lần**, hãy lưu lại. Dùng `--env live` cho môi trường thật, `--org` để chọn tổ chức, `--rate` để giới hạn số request mỗi phút.
+
+**5. Chạy dịch vụ**
+
+```powershell
+.venv\Scripts\python.exe -m uvicorn specsnap.main:app
+```
+
+| Địa chỉ | Nội dung |
 |---|---|
-| [docs/README.md](docs/README.md) | Mục lục & quy tắc cập nhật tài liệu |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Kiến trúc hệ thống, dữ liệu, lưu trữ |
-| [docs/API.md](docs/API.md) | Đặc tả API |
-| [docs/PIPELINE.md](docs/PIPELINE.md) | Luồng xử lý trích xuất & chấm tin cậy |
-| [docs/LABELS.md](docs/LABELS.md) | Cấu hình nhãn & quy trình thêm nhãn |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Mục tiêu, lộ trình, rủi ro |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | Các quyết định đã chốt (ADR) |
-| [docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md) | Câu hỏi còn mở với khách hàng |
-| [CHANGELOG.md](CHANGELOG.md) | Thay đổi theo phiên bản |
+| `http://127.0.0.1:8000/ui` | Giao diện kiểm thử |
+| `http://127.0.0.1:8000/docs` | Swagger |
 
-## Dành cho AI agent (Claude, Codex, ...)
+API, worker và janitor chạy cùng một tiến trình theo mặc định.
 
-Đọc [AGENTS.md](AGENTS.md) trước khi làm việc.
+## Sử dụng
+
+### Dùng giao diện kiểm thử
+
+Mở `/ui`, nhập API key, tải ảnh lên và xem kết quả. Với kết quả `needs_review`, bạn xác nhận hoặc nhập lại hai số `IN` và `OUT`.
+
+### Gọi API
+
+Gửi ảnh để trích xuất:
+
+```powershell
+curl.exe http://127.0.0.1:8000/v1/extractions `
+  -H "Authorization: Bearer $env:SPECSNAP_API_KEY" `
+  -H "Idempotency-Key: upload-001" `
+  -F file=@keno_001.jpg `
+  -F machine_id=M-008 `
+  -F wait=20
+```
+
+- `file` hoặc `image_url`: ảnh JPEG, PNG, WebP hoặc HEIC, tối đa 15 MB.
+- `label`: tùy chọn. Nếu gửi mà không khớp màn hình, API trả lỗi `label_mismatch`.
+- `wait`: số giây tối đa (0–30) chờ kết quả đồng bộ.
+- `Idempotency-Key`: gửi lại cùng key trong 24 giờ thì nhận lại đúng job cũ.
+
+Các endpoint chính:
+
+| Endpoint | Chức năng |
+|---|---|
+| `POST /v1/extractions` | Tạo job trích xuất |
+| `GET /v1/extractions/{id}` | Xem kết quả |
+| `GET /v1/extractions` | Liệt kê, lọc theo `status`, `decision`, `label`, `review_status`, `machine_id` |
+| `POST /v1/extractions/{id}/cancel` | Hủy job đang `queued` |
+| `POST /v1/extractions/{id}/review` | Xác nhận hoặc sửa giá trị (kênh để hệ thống học) |
+| `GET /v1/extractions/{id}/artifacts/{name}` | Lấy tệp đính kèm của job |
+
+Xác nhận kết quả đúng:
+
+```json
+{ "confirmed": true, "reviewer": "nv.an" }
+```
+
+Sửa số:
+
+```json
+{ "values": { "in": 6980, "out": 4684 }, "reviewer": "nv.an" }
+```
+
+Chỉ gửi một trong hai: `confirmed` hoặc `values`. Nếu phản hồi có `learning.outcome = "ambiguous"` (số khớp nhiều ô), gửi lại kèm `cells` để chỉ rõ ô đúng. Ý nghĩa các giá trị `learning.outcome` và toàn bộ schema: [docs/API.md](docs/API.md).
+
+### Giới hạn và lỗi
+
+- Mỗi response có header `X-Request-Id`, hãy ghi lại khi báo lỗi.
+- Vượt giới hạn tốc độ thì nhận `429 rate_limit_exceeded` kèm `Retry-After`.
+
+## Lệnh quản trị (CLI)
+
+```powershell
+.venv\Scripts\python.exe -m specsnap.cli --help
+```
+
+| Lệnh | Chức năng |
+|---|---|
+| `create-key` | Tạo API key |
+| `shadow-report` | Báo cáo bằng chứng chấm tin cậy chạy bóng |
+| (lệnh gộp template) | Mặc định chỉ in kế hoạch, thêm `--apply` để thực hiện, `--min-sim` chỉnh độ giống tối thiểu |
+
+## Phát triển
+
+```powershell
+.venv\Scripts\python.exe -m pytest -q
+.venv\Scripts\ruff.exe check .
+.venv\Scripts\ruff.exe format --check .
+.venv\Scripts\mypy.exe
+```
+
+Không chạy `ruff format` lên file `.md`, vì từng làm hỏng khối code trong tài liệu.
+
+Quy ước: định danh code và commit bằng tiếng Anh, tài liệu trong `docs/` bằng tiếng Việt, commit theo Conventional Commits. Không commit `datasets/`, `.env`, API key hay ảnh debug.
 
 ## Cấu trúc thư mục
 
@@ -32,12 +165,30 @@ Xác thực bằng API key kiểu OpenAI: `Authorization: Bearer sk-live-...`.
 SpecSnap/
 ├─ AGENTS.md / CLAUDE.md     Hướng dẫn cho AI agent
 ├─ CHANGELOG.md
-├─ docs/                     Tài liệu sống (living docs) + progress/
+├─ docs/                     Tài liệu và tiến độ (progress/)
+├─ migrations/               Alembic
 ├─ src/specsnap/
-│  ├─ api/  core/  db/  queue/  storage/
-│  ├─ pipeline/ (locators/, ocr/)
-│  └─ labels/                Profile nhãn YAML (keno.yaml, lol.yaml, ...)
+│  ├─ api/  core/  db/  queue/  storage/  worker/  ui/
+│  ├─ pipeline/              OCR, locator, Vision
+│  ├─ learning/              Vòng học từ xác nhận của người dùng
+│  └─ labels/                Profile nhãn YAML (seed)
 ├─ eval/                     Harness đánh giá độ chính xác
 ├─ tests/
-└─ datasets/                 Ảnh khách hàng (gitignored)
+└─ datasets/                 Ảnh khách hàng (không commit)
 ```
+
+## Tài liệu
+
+| Tài liệu | Nội dung |
+|---|---|
+| [docs/README.md](docs/README.md) | Mục lục và quy tắc cập nhật tài liệu |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Kiến trúc, dữ liệu, lưu trữ, cấu hình |
+| [docs/API.md](docs/API.md) | Đặc tả API |
+| [docs/PIPELINE.md](docs/PIPELINE.md) | Luồng xử lý và chấm tin cậy |
+| [docs/LABELS.md](docs/LABELS.md) | Cấu hình nhãn |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Lộ trình |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Các quyết định đã chốt (ADR) |
+| [docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md) | Câu hỏi còn mở |
+| [CHANGELOG.md](CHANGELOG.md) | Thay đổi theo phiên bản |
+
+AI agent (Claude, Codex, ...) đọc [AGENTS.md](AGENTS.md) trước khi làm việc.

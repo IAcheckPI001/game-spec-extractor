@@ -18,9 +18,13 @@
 | ADR-011 | Lưu trữ bằng SQLite + thư mục cục bộ; hoãn Redis và PostgreSQL; chính sách dọn dữ liệu | Accepted | 2026-12-03 |
 | ADR-013 | Vision LLM đề xuất IN/OUT cho keno; ảnh được phép gửi ra ngoài; cổng 3 lớp + kiểm chứng cục bộ | Accepted | 2026-12-03 |
 | ADR-012 | v1 chưa cắt/nắn màn hình: bảo đảm ADR-005 ở mức locator và cụm chữ | Accepted (tạm thời) | 2026-12-03 |
-| ADR-016 | Vòng học v1: định vị ngược, suy ra rule, hồi quy, đếm lên `auto` (chưa tự duyệt) | Accepted (phạm vi v1) | 2026-12-03 |
+| ADR-016 | Vòng học v1: định vị ngược, suy ra rule, hồi quy, đếm lên `auto` (chưa tự duyệt) | Accepted (phạm vi v1; mục 4–6 điều chỉnh bởi ADR-018) | 2026-12-03 |
 | ADR-015 | Luồng chỉ-có-ảnh: match chọn profile, màn hình lạ → Vision tổng quát (cờ `SPECSNAP_MATCH_SELECT`) | Proposed (thử nghiệm) | 2026-12-03 |
 | ADR-014 | Tô đen tem QR bằng zxing-cpp, đặt sau cờ kiểm thử `SPECSNAP_STICKER_MASK` (mặc định off) | Proposed (thử nghiệm) | 2026-12-03 |
+| ADR-017 | Gỡ mơ hồ khi học: người dùng chọn ô khi số khớp nhiều ô; `row_anchor` ưu tiên khớp trọn nhãn; tự sinh `exclude_rows` | Accepted | 2026-12-04 |
+| ADR-018 | Template nhớ nhiều dấu vân tay; sửa số mà template sẵn có trích đúng → gắn mẫu (`linked`); tách template từ seed / khi xung đột; gộp gần trùng | Accepted | 2026-12-04 |
+| ADR-019 | Chấm tin cậy v1: tự duyệt khi OCR template và Vision đồng thuận (template `auto`); chạy bóng trước khi bật | Accepted (chạy bóng) | 2026-12-04 |
+| ADR-020 | Học cách làm tròn theo template từ số người dùng sửa (`drop_fraction`, hồi quy chặt); seed dùng lớp đè trong DB | Accepted | 2026-12-04 |
 
 ---
 
@@ -61,6 +65,7 @@
 ## ADR-007 — Làm tròn theo từng trường; truncate chỉ cho LoL
 - **Trạng thái**: Accepted · 2026-12-02 (khách hàng xác nhận)
 - **Quyết định**: `rounding` khai báo theo trường trong profile. LoL dùng `truncate` (200179 cent → 2001.79 → 2001). Quy tắc này **không** mặc định cho nhãn khác. Keno: chờ [Q-001](OPEN_QUESTIONS.md).
+- **Bổ sung 2026-12-04 ([ADR-020](#adr-020--học-cách-làm-tròn-theo-template-từ-số-người-dùng-sửa-lớp-đè-cho-seed-trong-db))**: trường `unknown`/`TBD` học cách làm tròn từ số người dùng sửa theo từng loại màn hình; giá trị YAML đã chốt không tự đổi.
 
 ## ADR-008 — Đa nguồn OCR; Vision LLM không là nguồn duy nhất
 - **Trạng thái**: Proposed · 2026-12-02 (phụ thuộc [Q-005](OPEN_QUESTIONS.md))
@@ -134,8 +139,132 @@
   - Kiểu dữ liệu đổi: `jsonb` → JSON (TEXT), `enum` → TEXT + CHECK, `text[]` → JSON, `timestamptz` → TEXT ISO 8601 UTC. Bỏ cột `embedding` kiểu `vector` (không có pgvector); so khớp loại màn hình dùng dấu vân tay, nếu cần embedding thì lưu BLOB và tính độ tương đồng trong ứng dụng.
   - Tài liệu phải sửa: [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md), [AGENTS.md](../AGENTS.md) mục 7.
 
+## ADR-020 — Học cách làm tròn theo template từ số người dùng sửa; lớp đè cho seed trong DB
+- **Trạng thái**: Accepted · 2026-12-04 — chủ dự án yêu cầu "làm việc 1 và 2, seed dùng lớp đè trong DB"
+- **Liên quan**: [ADR-007](#adr-007--làm-tròn-theo-từng-trường-truncate-chỉ-cho-lol) (làm tròn theo trường), [ADR-010](#adr-010--nhận-dạng-loại-màn-hình-từ-ảnh-không-cần-nhãn--học-mẫu-từ-xác-nhận-của-người-dùng) mục 6, [ADR-018](#adr-018--template-nhiều-dấu-vân-tay-gắn-mẫu-vào-template-sẵn-có-tách-template-khi-seed-sai-hoặc-xung-đột), Q-001, Q-010.
+- **Bối cảnh**:
+  - VD màn hình Meters: máy trả `OUT = 11921.95`, người dùng sửa `11921`.
+  - Trước đây, "sửa" mà chỉ khác cách làm tròn bị coi là **xác nhận** (`agrees` chấp nhận sai khác làm tròn, để chống vòng lặp). Vì vậy rule không bao giờ học cách làm tròn, và ảnh sau vẫn trả số lẻ.
+  - Seed `rounding: unknown` (meters, slot_audit) chỉ có thể sửa bằng tay vào YAML.
+  - Mẫu đầu có phần lẻ < .50 (`4684.10 → 4684`) cho rule `unknown`, nên ảnh sau vẫn giữ số lẻ.
+- **Quyết định**:
+  1. **Phân loại review sửa** theo từng trường, so với chuỗi máy đọc (`raw`, sau quy đổi đơn vị):
+     - `exact`: cả hai trường đều đúng số máy trả → xác nhận (`reinforced`).
+     - `rounding_only`: cùng chuỗi chữ số, chỉ khác cách làm tròn → **học cách làm tròn** (không định vị lại, không tạo template).
+     - `different`: luồng sửa bình thường (ADR-016/017/018).
+  2. **Bằng chứng** của một mẫu = tập cách làm tròn (`none` / `truncate` / `round_half_up`) biến giá trị máy đọc thành số người dùng. Số nguyên không mang thông tin. Lấy **giao** qua:
+     - mẫu tốt cũ của template (chạy lại locator trên `text_lines`);
+     - bằng chứng đã tích lũy (`settings.rounding_evidence`, cộng thêm ở mỗi lần xác nhận);
+     - ảnh hiện tại.
+     Kết luận:
+     - `{truncate}` / `{round_half_up}` / `{none}` → chốt cách đó;
+     - `{truncate, round_half_up}` → **`drop_fraction`** (chế độ mới: phần lẻ < .50 thì bỏ, ≥ .50 thì giữ số lẻ + `rounding_unknown` cho tới khi có bằng chứng);
+     - rỗng → mâu thuẫn.
+     Định vị ngược khi học template mới cũng ra `drop_fraction` thay cho `unknown` khi cả hai cách cùng khớp.
+  3. **Chỉ đổi khi chưa chốt**:
+     - `unknown`/`TBD` → cách mới; `drop_fraction` → thu hẹp về `truncate`/`round_half_up`.
+     - Đã chốt chặt hơn bằng chứng → giữ nguyên.
+     - Trái với cách đã chốt (YAML do khách xác nhận, hoặc rule học trước) → `rounding_conflict`: ghi mẫu `conflict`, **không** sửa rule (có thể người dùng gõ nhầm; người nội bộ xem).
+  4. **Hồi quy chặt**: mọi mẫu tốt mà rule cũ trích đúng phải ra **đúng** số (không nới "đúng sau khi làm tròn") ở trường đổi cách làm tròn. Không đạt → `rounding_conflict` (`reason = rounding_regression`).
+  5. **Nơi ghi**:
+     - Template học → phiên bản mới (`change_reason` "rounding learned ...", `regression.strict`).
+     - **Seed → lớp đè `screen_templates.settings.overrides`** (`{"out": {"rounding": "truncate"}}`). YAML không đổi. Pipeline, kho template (`known_templates`, `TemplateInfo.overrides`) và replay áp lớp đè lên profile seed. Chỉ cho đè khóa `rounding` (`OVERRIDABLE`).
+  6. Sau khi học: template `auto` → `learning`; job được xử lý lại như ADR-016 (`learned`, `reason = rounding:<trường>=<cách>`). Gửi lại cùng số → `exact` → `reinforced` (không lặp).
+  7. Dữ liệu cũ: `python -m specsnap.cli relearn-rounding [--apply]` tính lại từ mẫu tốt có sẵn (mặc định chạy thử; báo mâu thuẫn với YAML).
+  8. Chạy bóng (ADR-019): số OCR còn `rounding_unknown` không tính đồng thuận A/B.
+- **Bất biến giữ nguyên**: không tạo số — chỉ chọn cách làm tròn cho chuỗi máy đã đọc (ADR-003/010). Số người dùng không điền vào ảnh khác.
+- **Căng thẳng với ADR-007 / Q-010**:
+  - ADR-007 nói `truncate` chỉ cho LoL. Đáp án người dùng ở meters / slot_audit / màn hình học lại bỏ phần lẻ.
+  - ADR này để **dữ liệu từng loại màn hình** quyết định thay vì đặt mặc định toàn cục. YAML đã chốt (vd `red_numeric: none`) không tự đổi; mâu thuẫn được báo qua `relearn-rounding` / `rounding_conflict`.
+  - Dry-run trên DB dev 2026-12-04: `red_numeric` (YAML `none`) có 7 mẫu người dùng đều bỏ phần lẻ → cần khách xác nhận (Q-010).
+- **Hệ quả**: thêm outcome `rounding_conflict`, `rounding_pending` (API.md §5.5); giá trị `rounding` thêm `drop_fraction`; khóa `settings.overrides`, `settings.rounding_evidence`.
+
+## ADR-019 — Chấm tin cậy v1: tự duyệt khi OCR template và Vision đồng thuận; chạy bóng trước khi bật
+- **Trạng thái**: Accepted (chạy bóng; **chưa** bật `accepted` thật) · 2026-12-04 — chủ dự án yêu cầu "viết ADR chấm tin cậy và cài chế độ chạy bóng" sau spike ([nhật ký](progress/log/2026-12-04-claude-vision-first-spike.md))
+- **Liên quan**: [ADR-008](#adr-008--đa-nguồn-ocr-vision-llm-không-là-nguồn-duy-nhất) (đa nguồn, LLM không là nguồn duy nhất), [ADR-010](#adr-010--nhận-dạng-loại-màn-hình-từ-ảnh-không-cần-nhãn--học-mẫu-từ-xác-nhận-của-người-dùng) (vòng đời `learning`/`auto`), ADR-013 (cổng gửi ảnh), [ADR-016](#adr-016--vòng-học-v1-định-vị-ngược-suy-ra-rule-hồi-quy-đếm-lên-auto-chưa-tự-duyệt).
+- **Bối cảnh**:
+  - Pipeline v1 chưa chấm tin cậy nên không ảnh nào được `accepted`, kể cả khi template đã `auto`.
+  - Replay 102 ảnh: template OCR trả sai mà không báo 11 ca. Không có cách phân biệt kết quả đúng với kết quả sai.
+  - Spike: Vision đọc mọi dòng (một lượt gọi / ảnh) và nhớ IN/OUT theo tên dòng học từ review. Khi chỉ cho qua lúc hai nguồn độc lập ra cùng giá trị: 36/102 ảnh đạt, **sai 0**, và cả 8 ca template OCR trả số sai đều bị chặn. Đối chứng: chỉ dùng Vision (không có token OCR xác nhận) sai 6/14.
+- **Quyết định**:
+  1. **Vision đọc mọi dòng** (`VisionRows`): mọi số trên màn hình kèm tên dòng/cột, và đoán thẳng IN/OUT. Một lượt gọi / ảnh, chạy song song với OCR, chỉ khi cổng ADR-013 mở. Lưu ở `extraction_results.vision`.
+  2. **Bộ nhớ Vision theo tên dòng** (`screen_templates.settings.vision_spec`): với mỗi trường lưu (tên dòng, cột, thứ tự trùng tên) và các cách quy đổi (dollar/cent × giữ / cắt / làm tròn phần lẻ) cho ra đúng số người dùng xác nhận/sửa.
+     - Mỗi mẫu mới thu hẹp lại; mâu thuẫn → giữ theo mẫu mới nhất (`reset`).
+     - Dòng không có tên (ảnh cắt mất nhãn) không dùng làm mốc.
+     - Học trên template mà job thuộc về sau review (`reinforced`/`linked`/`learned`), **kể cả `unlocalized`** (OCR không đọc ra số, vd LCD). Đây là nới ADR-010 cho riêng phía Vision: chỉ cải thiện gợi ý, vì tự duyệt vẫn cần OCR xác nhận (mục 3).
+     - Chỉ ghi dòng mà Vision thật sự đọc ra đúng số; không bao giờ ghi số người dùng.
+  3. **Luật đồng thuận** (áp cho cả ảnh, IN và OUT cùng một luật, giá trị khác 0):
+     - **A**: OCR template = Vision theo tên dòng đã học.
+     - **B**: OCR template = Vision đoán thẳng (một cách quy đổi bất kỳ ra đúng số OCR).
+     - **S**: Vision theo tên dòng + có token OCR mang đúng chuỗi chữ số đó.
+     - Giá trị đồng thuận: A/B → số OCR template; chỉ S → số Vision (chuỗi OCR cũng đọc được).
+     - Không có luật nào chỉ dựa trên Vision. Số 0 không tính là bằng chứng.
+  4. **Tự duyệt (khi bật)** = template `auto` **và** đạt A, B hoặc S. Còn lại `needs_review`. Màn hình lần đầu gặp và màn hình lạ không bao giờ tự duyệt.
+  5. **Chạy bóng trước** (`SPECSNAP_CONFIDENCE_SHADOW=true`):
+     - Pipeline chấm như trên và ghi `extraction_results.shadow` + check `confidence_shadow` ("lẽ ra tự duyệt"), nhưng **`decision` không đổi** (vẫn `needs_review`).
+     - Vision lỗi hoặc quá hạn → chỉ ghi lại, job không hỏng.
+     - `python -m specsnap.cli shadow-report` so ca đồng thuận với số người dùng review: số ca, số sai, cận trên tỉ lệ sai 95%.
+  6. **Điều kiện bật thật** (ADR sau, chủ dự án duyệt): cận trên tỉ lệ sai 95% của nhóm đồng thuận ≤ 0,5% (0 lỗi trong khoảng 600 ca, tính gộp mọi loại màn hình). Sau khi bật: lấy mẫu kiểm tra 5–10% ca tự duyệt (`audit_rate`). Có thể bật sớm từng phần nếu chủ dự án chấp nhận rủi ro cao hơn.
+- **Phương án đã cân nhắc**:
+  - *Thay lõi OCR bằng Vision theo tên dòng*: replay đúng 36 so với 46 của pipeline hiện tại, thất bại ở ảnh cắt mất nhãn. **Bỏ**, Vision chỉ là nguồn thứ hai.
+  - *Vision đoán thẳng IN/OUT làm nguồn chính*: chỉ 23/102 đúng giá trị (sai đơn vị/làm tròn).
+  - *Công thức trọng số (PIPELINE Bước 9 thiết kế cũ)*: chưa có dữ liệu để hiệu chỉnh. Luật đồng thuận rời rạc dễ kiểm chứng hơn.
+- **Hệ quả / rủi ro**:
+  - Replay code thật (`eval/replay.py --vision-cache`, Vision cache của spike):
+    - đồng thuận 31/102 ảnh, **sai 0** (cận trên 95% khoảng 9,7%);
+    - lẽ ra tự duyệt (template `auto`) 9, sai 0;
+    - theo luật: A 20, B 26, S 23.
+    Hai bộ lọc "dòng không tên" và "số 0" được thêm sau khi replay tìm ra 1 ca sai (`$0.00` thứ n trên ảnh cắt mất nhãn). Chúng chỉnh trên chính bộ dữ liệu này, nên chưa phải bằng chứng độc lập.
+  - Chi phí: thêm khoảng 1 lượt Vision / ảnh (khoảng 770 token vào, 500 ra) khi bật chạy bóng. Ảnh màn hình lạ gọi Vision 2 lần (đọc IN/OUT tổng quát + đọc mọi dòng).
+  - Ảnh gửi ra ngoài nhiều hơn; vẫn theo cổng ADR-013.
+  - Màn hình LCD mà OCR không đọc ra số không bao giờ đạt đồng thuận (trần coverage) cho tới khi có nguồn thứ hai tại chỗ.
+  - Đổi nguồn thứ hai (vd engine OCR khác thay Vision) → phải chạy bóng lại để kiểm chứng.
+  - Migration `0003` (`extraction_results.vision`, `.shadow`).
+
+## ADR-018 — Template nhiều dấu vân tay, gắn mẫu vào template sẵn có, tách template khi seed sai hoặc xung đột
+- **Trạng thái**: Accepted · 2026-12-04 — chủ dự án chọn "replay + P1" sau đợt test 102 ảnh ([nhật ký](progress/log/2026-12-04-claude-test-run-100-audit.md))
+- **Điều chỉnh**: [ADR-016](#adr-016--vòng-học-v1-định-vị-ngược-suy-ra-rule-hồi-quy-đếm-lên-auto-chưa-tự-duyệt) mục 4 (`conflict`), 5 (`recorded`), 6 (mỗi template một dấu vân tay). Không đổi [ADR-010](#adr-010--nhận-dạng-loại-màn-hình-từ-ảnh-không-cần-nhãn--học-mẫu-từ-xác-nhận-của-người-dùng): seed YAML vẫn không tự sửa, số khách chỉ để học.
+- **Bối cảnh**: Đợt test 102 ảnh: 53 ảnh không khớp template nào; 29 template học cho khoảng chục loại màn hình (22 template chỉ có 1 mẫu, chưa từng được dùng lại); ảnh bị seed nhận nhầm thì sửa số chỉ `recorded`, không học được gì; khớp nhầm template học thì sửa số ra `conflict`. Dựng bộ replay (`eval/replay.py`) phát lại đúng 102 ảnh trên code thật để đo; baseline replay khớp lần chạy thật (41 so với 42 ảnh đúng cả hai, cùng sinh 29 template).
+- **Quyết định**:
+  1. **Nhiều dấu vân tay / template.** Kho so khớp của template = dấu vân tay lúc tạo + của tối đa 15 mẫu tốt mới nhất. Mẫu tốt = `confirmed`, hoặc `corrected` mà rule hiện tại của template trích đúng đáp án. Mẫu sửa mà rule không giải thích (vd seed bị nhận nhầm) **không** được cộng, để không kéo màn hình khác loại về template đó. Seed cũng được cộng dấu vân tay từ mẫu tốt (`TemplateStore.seed_fingerprints`). Worker cache kho, nạp lại khi số template / phiên bản / **mẫu** đổi.
+  2. **Gắn mẫu (`learning.outcome = linked`).** Khi người dùng sửa số (hoặc xác nhận số Vision ở màn hình lạ), trước khi học rule mới: nếu một template SẴN CÓ khác (learned đang dùng hoặc seed có locator OCR) trích **sạch** (đủ IN/OUT, không cờ locator/định dạng, hai ô khác nhau) và **đúng từng số** (không nhận "đúng sau khi làm tròn"), độ giống ≥ 0.40, trùng ô người dùng đã chọn nếu có → ghi mẫu `confirmed` cho template đó, xử lý lại job theo template đó. Không tạo template trùng.
+  3. **Tách template từ seed (thay `recorded`).** Sửa số trên job dùng seed mà định vị + suy rule được → tạo template học riêng (`learned`, `reason = forked_from_seed:<nhãn>`); seed giữ nguyên, chỉ ghi `correct` vào bộ đếm của seed.
+  4. **Tách khi xung đột (thay `conflict`).** Rule mới trên template học đã dùng trượt hồi quy → ghi mẫu `conflict` cho template cũ (không sửa nó) và học template riêng cho ảnh này (`reason = split_after_conflict:<id>`).
+  5. **Gộp gần trùng khi học.** Trước khi tạo template mới: template học có độ giống ≥ 0.6 mà rule mới vẫn trích đúng mọi mẫu tốt của nó → thêm phiên bản cho template đó (`reason = merged_into_similar`).
+  6. **Gộp template trùng đã có**: `python -m specsnap.cli consolidate-templates` (mặc định chỉ in kế hoạch; `--apply` để làm). B gộp vào A khi giống ≥ 0.5 và rule của A trích đúng mọi mẫu tốt của B; B → `disabled` + `settings.merged_into`, mẫu chuyển sang A.
+- **Phương án đã cân nhắc**:
+  - *Thử rule của top-k template khi không khớp chắc / template khớp trích không sạch*: đã cài và đo trên replay — 11 ca chọn bằng thử rule chỉ 1 ca đúng; sai im lặng 9 → 24 (rule `positional`/`row_anchor` của màn hình khác vẫn trích ra số "sạch"; seed khác đơn vị trả ×100). **Bỏ.**
+  - *Gắn mẫu khi chỉ "đúng sau làm tròn"*: làm mất thông tin làm tròn (seed `meters` trả `21996.60`, khách ghi 21996) — replay 43 so với 46 ảnh đúng. Chỉ gắn khi đúng từng số.
+  - *Hạ ngưỡng `match`*: không giải quyết được gốc (chỉ ~5/41 ảnh rơi về Vision có sẵn template trích đúng).
+- **Hệ quả / rủi ro**:
+  - Replay 102 ảnh (không gọi Vision; ảnh rơi về Vision dùng lại kết quả Vision lần đầu): đúng cả hai 41 → **46**; đúng nếu bỏ qua làm tròn 51 → **56**; trường đúng 107 → 115/204; template học 29 → **20**; số review 137 → 129; **sai im lặng từ template 9 → 11** (seed `red_numeric` được cộng dấu vân tay từ mẫu xác nhận nên hút thêm một màn hình khác; một template `positional` áp nhầm). Mọi kết quả vẫn `needs_review`.
+  - Trần nhận dạng thấp: trong 41 ảnh rơi về Vision chỉ ~5 ảnh có template sẵn trích đúng; điểm nghẽn còn lại là rule không tổng quát (`positional` gãy khi khung cắt khác), OCR không đọc số, đơn vị/làm tròn ở màn hình lạ.
+  - Dấu vân tay cộng từ mẫu `confirmed` làm template "rộng" hơn → có thể hút màn hình khác loại; cần chấm tin cậy trước khi cho `accepted`.
+  - Kết quả học `recorded`/`conflict` không còn sinh ra (review cũ vẫn có thể mang các giá trị này).
+  - Tài liệu phải sửa: [API.md](API.md) §5.5, §9; [PIPELINE.md](PIPELINE.md) §0, Bước 10; [ARCHITECTURE.md](ARCHITECTURE.md) (learning_outcome, CLI).
+
+## ADR-017 — Gỡ mơ hồ khi học: chọn ô khi cần, ưu tiên khớp trọn nhãn, tự sinh `exclude_rows`
+- **Trạng thái**: Accepted · 2026-12-04 — chủ dự án chọn làm trước (sau khi thử ảnh "RECORD > CURRENT DATA")
+- **Mở rộng**: [ADR-016](#adr-016--vòng-học-v1-định-vị-ngược-suy-ra-rule-hồi-quy-đếm-lên-auto-chưa-tự-duyệt) mục 2–3; không thay thế [ADR-010](#adr-010--nhận-dạng-loại-màn-hình-từ-ảnh-không-cần-nhãn--học-mẫu-từ-xác-nhận-của-người-dùng)
+- **Bối cảnh**: Màn hình "RECORD > CURRENT DATA" có `TOTAL IN 1906500`, `TOTAL IN COIN 19065`, `TOTAL OUT 1035600`, `TOTAL OUT COIN 0`, `TOTAL DROP POINTS 1035600`. Khách sửa IN = 19065, OUT = 10356 (= dòng TOTAL ÷ 100). Vòng học v1 không học được: (a) mỗi số khớp hai ô (đọc thẳng / ÷100, hoặc hai dòng cùng số) → `ambiguous`; (b) neo `TOTAL IN` khớp chuỗi con của `TOTAL IN COIN` cùng điểm 1.0 → `ambiguous_row`, `derive_field` bỏ cuộc; (c) `exclude_rows` chỉ loại khi điểm loại trừ **lớn hơn hẳn** điểm neo, nên hai dòng ngang 1.0 không gỡ được kể cả với profile viết tay. Cùng lỗi làm `lol`, `slot_audit` không học được (ADR-016). Hướng chính vẫn là: người dùng chỉ upload rồi xác nhận/sửa số; không thêm thao tác cho ảnh bình thường.
+- **Quyết định**:
+  1. **Chọn ô chỉ khi mơ hồ.** `POST /review` nhận thêm `cells` tùy chọn: `{"in": <chỉ số dòng>, "out": <chỉ số dòng>}`, chỉ số trỏ vào `text_lines` đã lưu của job (mỗi trường có thể gửi hoặc không). Khi số khớp nhiều ô, `learning.outcome = ambiguous` trả kèm `learning.candidates` (mỗi trường: danh sách `{line, text, row, unit, bbox}`); `GET /v1/extractions/{id}` không đổi. Client (UI) cho người dùng bấm một ô rồi gửi lại review kèm `cells`. Ảnh không mơ hồ: không hỏi gì thêm.
+  2. **Kiểm ô đã chọn, không tin mù.** Chỉ số phải trỏ vào một dòng có thật của `text_lines`, và số người dùng gửi phải khớp chữ OCR đọc trong ô đó theo đúng **một** cách hiểu (đơn vị dollar/cent, làm tròn). Sai → `400 invalid_param` (`param = cells.in|cells.out`), không ghi review. Đơn vị và bằng chứng làm tròn suy ra từ ô đã chọn. Vẫn giữ ADR-010: không tạo số, số khách gửi chỉ để học.
+  3. **`row_anchor` ưu tiên khớp trọn nhãn.** Ngoài điểm khớp chuỗi con, tính độ khớp trên **toàn bộ** nhãn dòng (`full`). Hai dòng cùng vượt ngưỡng neo: dòng có `full ≥ 0.85` và hơn dòng kia ≥ 0.10 thắng, không gắn `ambiguous_row` (VD neo `TOTAL IN`: dòng `TOTAL IN` full 1.0 thắng `TOTAL IN COIN` full 0.78). Còn lại giữ hành vi cũ (giá trị khác nhau → `ambiguous_row`).
+  4. **`exclude_rows` gỡ được khi ngang điểm.** Dòng bị loại khi điểm khớp loại trừ > điểm neo (như cũ) **hoặc** khớp loại trừ ≥ ngưỡng neo và khớp trọn nhãn với cụm loại trừ cao hơn khớp trọn nhãn với neo.
+  5. **Tự sinh `exclude_rows` khi học.** Sau khi chọn neo, các dòng khác cũng vượt ngưỡng neo (đối thủ) được đưa vào `exclude_rows` bằng chính nhãn của chúng; rule chỉ nhận nếu locator chạy lại trên mẫu trả đúng ô đã chọn và không có cờ (như ADR-016 mục 3).
+- **Phương án đã cân nhắc**:
+  - *Gom giả thuyết qua nhiều mẫu `ambiguous`*: không cần thao tác thêm nhưng chỉ gỡ được khi các ô có số khác nhau ở mẫu sau; với cùng một máy (hai ảnh RECORD cùng số) không bao giờ gỡ được. Để sau, bổ sung cho mục 1.
+  - *Luôn bắt người dùng chọn ô*: chắc chắn nhất nhưng trái hướng "chỉ upload + xác nhận".
+  - *Để Vision LLM chọn ô*: vi phạm tinh thần "LLM không xác nhận/ thay số của khách" và phụ thuộc Q-005.
+- **Hệ quả / rủi ro**:
+  - Người dùng chọn nhầm ô mà số vẫn khớp (VD chọn `TOTAL IN COIN` 19065 thay vì `TOTAL IN` ÷100) → học rule khác ý khách nhưng vẫn trích đúng số ở ảnh sau nếu hai dòng luôn bằng nhau; nếu không, hồi quy và lấy mẫu kiểm tra phát hiện. UI phải hiện rõ tên dòng của ô được chọn.
+  - Mục 3–4 đổi hành vi locator cho cả template seed: dòng khớp trọn nhãn sai có thể thắng một dòng khớp một phần đúng (trước đây bị gắn `ambiguous_row`). Phải chạy eval có nhãn trước/sau; số liệu ghi ở nhật ký phiên 2026-12-04.
+  - `cells` dùng chỉ số dòng của `text_lines` lưu trong DB; janitor xóa `text_lines` sau 90 ngày ([ADR-011](#adr-011--lưu-trữ-bằng-sqlite--thư-mục-cục-bộ-hoãn-redis-và-postgresql-chính-sách-dọn-dữ-liệu)) → review job cũ hơn không chọn ô được (`unlocalized`, `no_text_lines`).
+  - Tài liệu phải sửa: [API.md](API.md) §5.5 và §9, [PIPELINE.md](PIPELINE.md) Bước 5 và 10, [LABELS.md](LABELS.md) (luật `exclude_rows`).
+
 ## ADR-016 — Vòng học v1: định vị ngược, suy ra rule, hồi quy, đếm lên `auto` (chưa tự duyệt)
-- **Trạng thái**: Accepted (phạm vi v1) · 2026-12-03 — chủ dự án chọn làm bước này trước; cụ thể hóa [ADR-010](#adr-010--nhận-dạng-loại-màn-hình-từ-ảnh-không-cần-nhãn--học-mẫu-từ-xác-nhận-của-người-dùng) mục 3–4, 6
+- **Trạng thái**: Accepted (phạm vi v1; mục 4 `conflict`, mục 5 `recorded`, mục 6 một dấu vân tay được điều chỉnh bởi ADR-018) · 2026-12-03 — chủ dự án chọn làm bước này trước; cụ thể hóa [ADR-010](#adr-010--nhận-dạng-loại-màn-hình-từ-ảnh-không-cần-nhãn--học-mẫu-từ-xác-nhận-của-người-dùng) mục 3–4, 6
 - **Quyết định**:
   1. Pipeline lưu `text_lines` (cụm chính) và `profile_source` (`seed:<nhãn>` | `learned:<id>:<v>` | `generic`) vào `extraction_results` (migration 0002) để học sau.
   2. `POST /review` gọi `learning.service.learn_from_review`. Số khách gửi phải khớp **đúng một** (ô, đơn vị dollar/cent) trong `text_lines` (`learning/localize.py`); không khớp → `unlocalized`; nhiều khả năng → `ambiguous`; hai trường cùng một ô → `ambiguous`. Làm tròn chỉ suy ra khi có bằng chứng (phần lẻ ≥ .50), còn lại `unknown`.

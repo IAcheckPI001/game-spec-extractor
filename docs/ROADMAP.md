@@ -1,6 +1,6 @@
 # Lộ trình triển khai
 
-> Cập nhật lần cuối: 2026-12-03
+> Cập nhật lần cuối: 2026-12-07
 > Chi tiết kỹ thuật đã tách sang [ARCHITECTURE.md](ARCHITECTURE.md), [API.md](API.md), [PIPELINE.md](PIPELINE.md), [LABELS.md](LABELS.md). File này chỉ giữ **mục tiêu, tiêu chí, checklist giai đoạn, rủi ro**. Tick checkbox khi hoàn thành và ghi nhật ký phiên.
 
 ## 1. Mục tiêu
@@ -51,6 +51,8 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 ### Giai đoạn 2 — Pipeline chung v1 (tuần 3–4)
 - [ ] Loader + JSON Schema cho profile nhãn; đồng bộ YAML → DB
 - [ ] Eval harness (`python eval/run.py`) + báo cáo — v0 xong (chấm in/out theo ground truth, chỉ nhãn có locator); chưa có báo cáo precision–coverage
+  - [x] [Đánh giá khả năng trích IN/OUT](progress/log/2026-12-07-codex-image-extraction-assessment.md) trên 24 ảnh seed và replay 102 ảnh đã review, gồm kết quả chạy bóng và giới hạn của hai bộ mẫu.
+  - [x] [Đối chiếu Sonnet và rule OCR trên Bill](progress/log/2026-12-07-codex-bill-vision-learning.md) bằng một ảnh mới và bộ nhớ từ các lượt sửa trong DB dev.
 - [ ] Bước 1–4: đầu vào, quality gate ✅ (blur/glare, ngưỡng rộng; chưa có moire), cắt & nắn màn hình ⚠️ (có `crop_screen` nắn theo 4 góc; **chưa có bộ dò tứ giác** — mặt nạ độ sáng và biên Canny đều thất bại trên 12 ảnh, cần detector học máy hoặc người dùng chỉ góc), xác minh tiêu đề
 - [ ] Locator `row_anchor` ✅ (hàng theo y, khớp mờ ≥0.85, `exclude_rows`, `ambiguous_row`) + registry ✅; `positional` ✅ (`after`/`skip`/`index` theo kiểu ô P/Z/M/N + `structure_signature`; dòng "Nhãn:giá trị" cùng một ô OCR cũng được); còn `table_cell` (keno)
 - [ ] OCR nguồn A (PaddleOCR, 3 biến thể); parser; normalizer — normalizer ✅ (unit cent, rounding `truncate`/`round_half_up`/`unknown`, regex `raw_format`, Decimal); OCR tạm dùng RapidOCR 1 biến thể (extra `[ocr]`)
@@ -67,8 +69,12 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [ ] Màn hình lạ (Bước 4c): heuristic từ khóa; Vision LLM đề xuất khi `allow_external_llm`
 - [x] Endpoint review mở rộng (`confirmed` / `values`) + `learning.outcome` (ADR-016)
 - [x] Định vị ngược từ số khách gửi; suy ra `unit` (dollar/cent), bằng chứng `rounding`
+- [x] Gỡ mơ hồ khi học ([ADR-017](DECISIONS.md), 2026-12-04): `cells` trong review + `learning.candidates`, chọn ô trên `/ui`; `row_anchor` ưu tiên khớp trọn nhãn; `exclude_rows` gỡ được khi ngang điểm; tự sinh `exclude_rows`
+- [x] Template nhiều dấu vân tay, gắn mẫu vào template sẵn có (`linked`), tách template từ seed / khi xung đột, gộp gần trùng, CLI `consolidate-templates` ([ADR-018](DECISIONS.md), 2026-12-04); bộ replay `eval/replay.py` (phát lại đợt test đã review, đo trước/sau)
+- [ ] Gom giả thuyết qua nhiều mẫu `ambiguous` (học không cần chọn ô khi các mẫu sau thu hẹp được)
+- [ ] Rule tổng quát hơn `positional` (gãy khi khung cắt khác — điểm nghẽn chính sau ADR-018 theo replay)
 - [ ] Vòng đời `learning` → `auto` → `relearning` (`n`, `k` đã có, mặc định 5/5; **còn**: `audit_rate` lấy mẫu kiểm tra, `auto` thực sự `accepted` — chờ chấm tin cậy, `/admin/templates/{id}/settings`)
-- [x] Hồi quy không dùng LLM trên mọi mẫu confirmed/corrected; `conflict` thì không tự cập nhật
+- [x] Hồi quy không dùng LLM trên mọi mẫu confirmed/corrected; trượt thì không sửa template cũ (từ ADR-018: học template riêng)
 - [ ] Phân tích lý do sai bằng Vision LLM + xử lý lại — **xử lý lại cùng ảnh đã xong** (`revision + 1`, ADR-016); còn: phân tích bằng Vision, webhook `extraction.reprocessed`, xử lý lại job khác cùng loại
 - [ ] Metrics `template_correction_rate`, `unknown_screen_total`; cảnh báo drift
 - [ ] Báo cáo lấy mẫu định kỳ cho người nội bộ xem (chốt cuối chống học sai nhất quán)
@@ -76,7 +82,10 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 ### Giai đoạn 3 — Độ tin cậy (tuần 5–6)
 - [ ] OCR nguồn B (Vision LLM) dạng cascade, bật/tắt theo org
 - [ ] Đủ các check ở [PIPELINE.md Bước 8](PIPELINE.md#bước-8--kiểm-chứng)
+- [x] Học cách làm tròn theo template từ số người dùng sửa (`drop_fraction`, hồi quy chặt, seed dùng lớp đè trong DB, CLI `relearn-rounding`) ([ADR-020](DECISIONS.md), 2026-12-04)
 - [ ] Chấm tin cậy v1 + chọn `field_accept` theo nhãn từ đường precision–coverage
+  - [x] Luật đồng thuận OCR template + Vision (A/B/S), Vision đọc mọi dòng + bộ nhớ theo tên dòng, **chạy bóng** (`SPECSNAP_CONFIDENCE_SHADOW`), `shadow-report`, replay `--vision-cache` ([ADR-019](DECISIONS.md), 2026-12-04)
+  - [ ] Tích lũy bằng chứng chạy bóng tới cận trên tỉ lệ sai 95% ≤ 0,5% (~600 ca đồng thuận không sai), rồi ADR bật `accepted` thật + `audit_rate`
 - [ ] `reject_reasons` hướng dẫn chụp lại
 - [ ] (Tùy chọn) check lịch sử khi có `machine_id`
 

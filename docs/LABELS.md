@@ -1,6 +1,6 @@
 # Nhãn (labels) — cấu hình, chiến lược định vị, quy trình thêm nhãn
 
-> Cập nhật lần cuối: 2026-12-03 · Trạng thái: **Thiết kế**
+> Cập nhật lần cuối: 2026-12-04 · Trạng thái: **Thiết kế**
 > Profile nằm tại `src/specsnap/labels/<label>.yaml`. Liên quan: [PIPELINE.md](PIPELINE.md)
 >
 > **Từ [ADR-010](DECISIONS.md):** client chỉ gửi ảnh, không cần nhãn. Profile YAML (`keno`, `lol`) trở thành **template khởi tạo (seed)**; các loại màn hình khác do hệ thống **tự học** từ xác nhận/sửa số của người dùng và lưu ở DB (`screen_templates`). Mục 4 dưới đây là quy trình onboard **thủ công** (tùy chọn, dùng cho seed hoặc khi cần chốt quy tắc với khách); luồng mặc định cho loại màn hình mới là học tự động (mục 5).
@@ -60,14 +60,14 @@ thresholds:
 | `position` | với `positional` | `{after: [kind...], skip: [kind...], index: n}` trên danh sách ô số theo thứ tự đọc; `kind` ∈ `P` (%), `Z` (tiền = 0), `M` (tiền), `N` (số/`N/A`). `after` = dãy kiểu liên tiếp làm mốc; `skip` = kiểu bị bỏ qua sau mốc; `index` tính từ 0. `structure_signature` (**bắt buộc**, ADR-012) = regex khớp toàn bộ chuỗi kiểu của mọi ô số, VD `"N{8}"`; sai → `structure_mismatch` (cần duyệt) |
 | `rounding` | ✔ | Thêm giá trị `unknown` cho template tự học (xem dưới) |
 | `row_anchor` | với `row_anchor`, `table_cell` | Danh sách chữ nhãn dòng chấp nhận (biến thể chính tả) |
-| `exclude_rows` | | Nhãn dòng dễ nhầm, phải loại trừ |
+| `exclude_rows` | | Nhãn dòng dễ nhầm, phải loại trừ. Dòng bị loại khi khớp cụm loại trừ tốt hơn khớp neo, **hoặc** cùng vượt ngưỡng 0.85 nhưng toàn bộ nhãn dòng giống cụm loại trừ hơn giống neo (VD neo `TOTAL IN`, loại trừ `TOTAL IN COIN` — [ADR-017](DECISIONS.md)). Template tự học tự điền từ các dòng đối thủ |
 | `column_header` | với `table_cell` | Tiêu đề cột, VD `MASTER` |
 | `line_index` / `expected_lines` | với `line_order` | Dòng thứ mấy (1-based) / tổng số dòng kỳ vọng |
 | `region` | với `region` | `[x, y, w, h]` tỉ lệ 0..1 trên màn hình đã nắn |
 | `parser` | ✔ | `integer` \| `decimal` \| `money` \| `integer_or_na` |
 | `raw_format` | ✔ | Regex khớp toàn bộ chuỗi raw |
 | `unit` | ✔ | `dollar` \| `cent` \| `credit` \| `token` \| ... |
-| `rounding` | ✔ | `none` \| `truncate` \| `round_half_up` \| `unknown` (**theo từng trường**; `unknown` chỉ cho template tự học, raw có phần lẻ → `needs_review`) |
+| `rounding` | ✔ | `none` \| `truncate` \| `round_half_up` \| `drop_fraction` \| `unknown` (**theo từng trường**; `unknown`: raw có phần lẻ → `rounding_unknown`; `drop_fraction`: bỏ phần lẻ < .50, ≥ .50 → `rounding_unknown`). Trường `unknown`/`TBD`/`drop_fraction` học được từ số người dùng sửa; với seed, kết quả học nằm ở lớp đè `screen_templates.settings.overrides`, YAML không đổi ([ADR-020](DECISIONS.md)) |
 | `min` / `max` | | Khoảng hợp lệ của `value` |
 | `history` | | `{non_decreasing: true, max_delta: <số>}` — chỉ chạy khi có `machine_id` |
 

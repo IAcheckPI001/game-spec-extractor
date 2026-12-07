@@ -14,16 +14,16 @@ Các mục §1–§6 là **thiết kế đích**. Code hiện tại (`src/specsn
 | 2 Quality gate | blur, glare, moire | blur (Laplacian, cạnh dài 640) < 5 → `too_blurry`; glare > 0.6 → `too_much_glare`; **chưa có moire** (`pipeline/screen.py`) |
 | 3 Cắt & nắn màn hình | Dò tứ giác, warp | **Chưa có** bộ dò ([ADR-012](DECISIONS.md)); OCR trên ảnh gốc, gắn `screen_not_cropped`. Tùy chọn tô đen tem QR sau cờ `SPECSNAP_STICKER_MASK` off/shadow/on ([ADR-014](DECISIONS.md)) |
 | 4 OCR toàn màn hình | PaddleOCR | **RapidOCR (onnxruntime)**, một lượt trên toàn ảnh; `main_cluster` loại cụm chữ nhỏ ở xa (`pipeline/textlines.py`) |
-| 4 Nhận dạng loại | Nhiều tín hiệu | `pipeline/match.py`: trigram chữ 0.35, chuỗi kiểu ô 0.25, hình học x 0.25, số dòng 0.15; ngưỡng 0.7, cách biệt 0.08. Kho = `labels/fingerprints.json` (seed) + template tự học (mỗi template **1 dấu vân tay** của mẫu đầu). Có `label` → chỉ chạy **shadow** (ghi `screen_match_shadow`, không ảnh hưởng kết quả) |
+| 4 Nhận dạng loại | Nhiều tín hiệu | `pipeline/match.py`: trigram chữ 0.35, chuỗi kiểu ô 0.25, hình học x 0.25, số dòng 0.15; ngưỡng 0.7, cách biệt 0.08. Kho = `labels/fingerprints.json` (seed) + template tự học; mỗi template có **nhiều dấu vân tay**: lúc tạo + tối đa 15 mẫu tốt mới nhất, seed cũng được cộng dấu vân tay từ mẫu tốt ([ADR-018](DECISIONS.md)). Không có bước "thử rule" khi không khớp chắc (đã đo: hại nhiều hơn lợi). Có `label` → chỉ chạy **shadow** (ghi `screen_match_shadow`, không ảnh hưởng kết quả) |
 | 4c Màn hình lạ | Heuristic + Vision | Chỉ Vision tổng quát (`pipeline/generic_vision.py`) nếu cổng `allow_external_llm` mở ([ADR-013](DECISIONS.md)); đóng → pipeline giả nhưng vẫn lưu `text_lines` để học. **Chưa có heuristic từ khóa** |
-| 5 Locator | `row_anchor`, `table_cell`, `positional` | `row_anchor` (thêm cờ `ambiguous_row`, `mixed_row`, số sau dấu `:`) và `positional` (bắt buộc `structure_signature`). **Chưa có `table_cell`**. Chưa cắt/lưu crop |
+| 5 Locator | `row_anchor`, `table_cell`, `positional` | `row_anchor` (thêm cờ `ambiguous_row`, `mixed_row`, số sau dấu `:`; ưu tiên dòng khớp trọn nhãn và `exclude_rows` gỡ được khi ngang điểm — [ADR-017](DECISIONS.md)) và `positional` (bắt buộc `structure_signature`). **Chưa có `table_cell`**. Chưa cắt/lưu crop |
 | 6 OCR đa nguồn | A × 3 biến thể + B | **Chưa OCR lại trên crop**, không có biến thể. Nguồn B (Vision) chỉ dùng cho profile có khối `vision` (keno, màn hình lạ): 2 lần đọc song song `original` + `enhanced`, kiểm định dạng, đồng thuận, đối chiếu chữ số với OCR cục bộ (`ocr_corroborated` / `ocr_not_corroborated`) |
 | 7 Chuẩn hóa | Như §3 | Đã có (`pipeline/normalize.py`) |
-| 8 Kiểm chứng | Bảng §3 | Chỉ một phần: quality, `stray_text_filter`, `screen_match*`, `vision_reads`, `vision_gate`, `sticker_mask`. Chưa có `range_*`, `history_*`, `duplicate_image`, `local_quality_*` |
-| 9 Chấm tin cậy | Công thức v1 | **Chưa có**. `confidence` = min(conf OCR, điểm locator) chỉ để tham khảo; mọi trường `needs_review` (`pipeline_v1_unscored`), decision không bao giờ `accepted`, `confirmation_reason = unscored` |
-| 10 Vòng học | Như §3 | Đã có v1 ([ADR-016](DECISIONS.md), `learning/`): định vị ngược, sinh rule, hồi quy, đếm `learning → auto`, xử lý lại cùng ảnh từ `text_lines` đã lưu. Template seed không tự sửa. Chưa có phân tích lý do bằng LLM; trạng thái `auto` **chưa làm ảnh được `accepted`** vì thiếu Bước 9 |
+| 8 Kiểm chứng | Bảng §3 | Chỉ một phần: quality, `stray_text_filter`, `screen_match*`, `vision_reads`, `vision_gate`, `sticker_mask`, `confidence_shadow` (ADR-019). Chưa có `range_*`, `history_*`, `duplicate_image`, `local_quality_*` |
+| 9 Chấm tin cậy | Công thức v1 | **Chạy bóng** ([ADR-019](DECISIONS.md), cờ `SPECSNAP_CONFIDENCE_SHADOW`, cần cổng Vision mở): Vision đọc mọi dòng song song với OCR (`pipeline/vision_rows.py`); luật đồng thuận A (OCR template = Vision theo tên dòng), B (OCR template = Vision đoán thẳng), S (Vision theo tên dòng + token OCR); "lẽ ra tự duyệt" = template `auto` + đạt luật. Ghi `extraction_results.shadow` + check `confidence_shadow`; **decision vẫn `needs_review`** (`pipeline_v1_unscored`, `confirmation_reason = unscored`). Báo cáo: `python -m specsnap.cli shadow-report` |
+| 10 Vòng học | Như §3 | Đã có v1 ([ADR-016](DECISIONS.md), `learning/`): định vị ngược, sinh rule (tự sinh `exclude_rows` từ dòng đối thủ), hồi quy, đếm `learning → auto`, xử lý lại cùng ảnh từ `text_lines` đã lưu. Số khớp nhiều ô → trả ứng viên, người dùng chọn ô qua `cells` ([ADR-017](DECISIONS.md)); **chưa** gom giả thuyết qua nhiều mẫu. Template sẵn có trích đúng từng số → gắn mẫu (`linked`); sửa trên seed → tách template học riêng (seed không tự sửa); trượt hồi quy → tách template riêng; gần trùng → thêm phiên bản ([ADR-018](DECISIONS.md)). Đo bằng `eval/replay.py` (phát lại đợt test đã review; `--vision-cache` chấm chạy bóng). Sửa chỉ khác cách làm tròn → học cách làm tròn cho template (giao bằng chứng nhiều mẫu, `drop_fraction`, hồi quy chặt; seed ghi lớp đè trong DB — [ADR-020](DECISIONS.md)). Sau mỗi review, template còn học bộ nhớ Vision theo tên dòng (`settings.vision_spec`, ADR-019) nếu job có lần đọc Vision mọi dòng. Chưa có phân tích lý do bằng LLM; trạng thái `auto` **chưa làm ảnh được `accepted`** vì thiếu Bước 9 |
 
-Chạy trong worker: `asyncio.to_thread` + timeout `job_timeout_s` (60 s), không phải `ProcessPoolExecutor`. Worker truyền hạn chót (`pipeline/deadline.py`) vào pipeline; pipeline kiểm tra trước tô tem, OCR, locator và Vision, quá hạn → `PipelineTimeout` → job lỗi `job_timeout` (còn lượt thì thử lại). Một lệnh OCR/Vision đang chạy dở vẫn phải chờ xong. Template tự học nạp bằng một truy vấn và cache trong worker, chỉ nạp lại khi số template / `updated_at` / số phiên bản đổi. OCR dùng một engine chung có khóa toàn cục nên các worker trong cùng tiến trình OCR **tuần tự** — chưa đổi vì onnxruntime đã dùng nhiều lõi cho mỗi lệnh; cần đo trước khi tách engine.
+Chạy trong worker: `asyncio.to_thread` + timeout `job_timeout_s` (60 s), không phải `ProcessPoolExecutor`. Worker truyền hạn chót (`pipeline/deadline.py`) vào pipeline; pipeline kiểm tra trước tô tem, OCR, locator và Vision, quá hạn → `PipelineTimeout` → job lỗi `job_timeout` (còn lượt thì thử lại). Một lệnh OCR/Vision đang chạy dở vẫn phải chờ xong. Kho template (learned + dấu vân tay mẫu) cache trong worker, chỉ nạp lại khi số template / `updated_at` / số phiên bản / số mẫu đổi. OCR dùng một engine chung có khóa toàn cục nên các worker trong cùng tiến trình OCR **tuần tự** — chưa đổi vì onnxruntime đã dùng nhiều lõi cho mỗi lệnh; cần đo trước khi tách engine.
 
 `bbox` hiện là pixel `[x0, y0, x1, y1]` trên ảnh gốc (lệch hợp đồng tỉ lệ trong [API.md](API.md)) — chốt khi có cắt màn hình.
 
@@ -138,7 +138,7 @@ Chạy locator được khai báo cho từng trường trong template. Chi tiế
 
 Nguyên tắc chung với `row_anchor` / `table_cell`:
 1. Tìm dòng có text khớp `row_anchor` (fuzzy, ngưỡng ≥ 0.85) **và không khớp** bất kỳ `exclude_rows` nào tốt hơn.
-2. Có nhiều dòng khớp → chọn dòng điểm cao nhất; nếu hai dòng đầu chênh < 0.05 → `needs_review` (`ambiguous_row`).
+2. Có nhiều dòng khớp → chọn dòng điểm cao nhất; nếu hai dòng đầu chênh < 0.05 → `needs_review` (`ambiguous_row`). Ngoại lệ ([ADR-017](DECISIONS.md)): trong các dòng ngang điểm, dòng khớp **trọn nhãn** (độ giống toàn bộ nhãn ≥ 0.85 và hơn dòng kia ≥ 0.10) thắng không cờ — VD neo `TOTAL IN` chọn dòng `TOTAL IN`, không lẫn `TOTAL IN COIN`.
 3. Lấy ô giá trị cùng hàng (chồng lấn theo trục y ≥ 50%), bên phải anchor; với `table_cell` lấy ô nằm dưới tiêu đề `column_header`.
 4. Cắt crop có lề 15%, phóng to ×2–3, lưu `crop_in.png` / `crop_out.png`.
 
@@ -159,6 +159,8 @@ Theo `parser`, `raw_format`, `unit`, `rounding` của trường trong template. 
 - `raw_format` (regex) phải khớp toàn chuỗi. VD Keno `^\d{1,9}\.\d{2}$`.
 - Quy đổi đơn vị: `cent` → chia 100.
 - Làm tròn: `none` | `truncate` | `round_half_up`. VD LoL OUT `200179` cent → `2001.79` → `truncate` → `2001`.
+- `drop_fraction` ([ADR-020](DECISIONS.md)): biết chắc bỏ phần lẻ nhưng chưa rõ hướng → phần lẻ < .50 bỏ; ≥ .50 giữ số lẻ + `rounding_unknown`.
+- Seed: profile YAML + lớp đè `screen_templates.settings.overrides` (chỉ khóa `rounding`) học từ review (ADR-020).
 - `value` lưu dạng số nguyên khi `rounding ≠ none`, ngược lại dạng decimal (không dùng float).
 
 ### Bước 8 — Kiểm chứng
@@ -179,6 +181,8 @@ Theo `parser`, `raw_format`, `unit`, `rounding` của trường trong template. 
 Không có check nào dựa trên công thức liên hệ giữa IN và OUT ([ADR-003](DECISIONS.md)).
 
 ### Bước 9 — Chấm tin cậy & quyết định
+
+> **v1 thực tế ([ADR-019](DECISIONS.md))**: thay công thức trọng số dưới đây bằng **luật đồng thuận hai nguồn** (OCR template và Vision ra cùng giá trị khác 0, template `auto`), đang chạy bóng để tích lũy bằng chứng (mục tiêu cận trên tỉ lệ sai 95% ≤ 0,5%). Công thức trọng số giữ làm thiết kế v2 khi đủ dữ liệu hiệu chỉnh.
 
 **Tín hiệu mỗi trường**
 
@@ -229,12 +233,15 @@ Kích hoạt khi người dùng gọi `POST /v1/extractions/{id}/review` ([API.m
 - `learning` → `auto` khi ≥ `k` trong `n` lần gần nhất đúng (mặc định `n = k = 5`, cấu hình được).
 
 **Sửa số (`values`)**:
+0. **Chỉ khác cách làm tròn ([ADR-020](DECISIONS.md))**: job đã có template và mọi trường hoặc đúng, hoặc cùng chuỗi số máy đọc chỉ khác làm tròn (VD `11921.95 → 11921`) → không định vị lại; lấy giao bằng chứng làm tròn (mẫu tốt cũ + bằng chứng tích lũy + ảnh này), đổi `rounding` của trường chưa chốt, hồi quy chặt, ghi phiên bản mới (template học) hoặc lớp đè (seed), xử lý lại job. Trái cách đã chốt → `rounding_conflict`.
 1. **Định vị ngược**: trong `text_lines` tìm ô mà OCR đọc được khớp số khách gửi (thử cả `cent→dollar`, `truncate`, `round_half_up`).
    - Không ô nào khớp → `outcome: unlocalized`: lưu số làm kết quả job, lưu mẫu `unlocalized`, **không học**.
    - Nhiều ô khớp (VD `2250.00` lặp ở hai khối) → giữ tất cả giả thuyết tương đương, chờ mẫu sau để thu hẹp; nếu vẫn mơ hồ thì mẫu ở trạng thái `ambiguous`.
+   - **Hiện trạng ([ADR-017](DECISIONS.md))**: mẫu `ambiguous` trả `candidates`; người dùng chọn ô (`cells`), server kiểm ô có thật và số khớp ô đúng một cách hiểu rồi học như ô duy nhất. Gom giả thuyết qua nhiều mẫu chưa làm.
+   - **Trước khi định vị ([ADR-018](DECISIONS.md))**: nếu một template sẵn có khác (learned hoặc seed có locator) trích sạch và đúng từng số (trùng ô đã chọn nếu có), độ giống ≥ 0.40 → `outcome: linked`: gắn mẫu `confirmed` vào template đó, xử lý lại job, không học template mới.
 2. **Sinh quy tắc**: có chữ nhãn → `row_anchor`/`table_cell`; không có chữ nhãn → `positional` (chỉ số trong cột/dòng + chữ ký cấu trúc). Suy ra `unit` và bằng chứng cho `rounding` (xem [ADR-010 §6](DECISIONS.md)).
 3. **Phân tích lý do** (Vision LLM nếu org cho phép): giải thích vì sao template cũ sai (nhầm dòng, đọc sai chữ số, màn hình đổi phiên bản) và đề xuất sửa. LLM **không** thay số của khách.
-4. **Kiểm tra hồi quy không dùng LLM**: template mới phải trích đúng *tất cả* mẫu `confirmed` trước đó của loại màn hình này. Pass → áp dụng (`outcome: learned`, tăng `template_version`). Fail → `outcome: conflict`, giữ template cũ, báo cho người nội bộ.
+4. **Kiểm tra hồi quy không dùng LLM**: template mới phải trích đúng *tất cả* mẫu `confirmed` trước đó của loại màn hình này. Pass → áp dụng (`outcome: learned`, tăng `template_version`). Fail → ~~`outcome: conflict`~~ (từ [ADR-018](DECISIONS.md)): ghi mẫu `conflict` cho template cũ (giữ nguyên) và học template riêng cho ảnh này (`learned`, `reason = split_after_conflict`). Job dùng seed → tách template học riêng (`forked_from_seed`). Màn hình lạ mà có template học giống ≥ 0.6 và rule mới đúng mọi mẫu cũ của nó → thêm phiên bản (`merged_into_similar`).
 5. Template chuyển `relearning` → xử lý lại cùng ảnh (`revision + 1`) → gửi `extraction.reprocessed` với `confirmation_required: true`; sau đó template ở `learning` và đếm lại từ đầu.
 
 **Chốt chống vòng lặp sai** (khách xác nhận sai → học sai → trích sai → xác nhận sai): số phải khớp ô OCR đọc được; mẫu mới phải giải thích đúng các mẫu cũ; lấy mẫu kiểm tra khi `auto`. Không chặn được trường hợp khách luôn chọn nhầm cùng một dòng có thật trên màn hình → báo cáo lấy mẫu định kỳ cho người nội bộ ([ROADMAP](ROADMAP.md)).
