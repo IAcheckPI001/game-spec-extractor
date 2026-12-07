@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from ocr_all import OUT as OCR_OUT  # noqa: E402
 from ocr_all import ROOT, load_samples  # noqa: E402
 
-from specsnap.pipeline.run import _supported, extract_fields, load_profile  # noqa: E402
+from specsnap.pipeline.run import extract_fields, load_profile, supported  # noqa: E402
 from specsnap.pipeline.textlines import TextLine  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
@@ -122,7 +122,7 @@ def answer_boxes(key: str, label: str) -> list[tuple[int, int, int, int]]:
     lines = [TextLine(x["text"], x["conf"], tuple(map(tuple, x["box"]))) for x in d["lines"]]
     boxes: list[tuple[int, int, int, int]] = []
     prof = load_profile(label)
-    if prof and _supported(prof):
+    if prof and supported(prof):
         for f in extract_fields(lines, prof).values():
             if f["bbox"]:
                 boxes.append(tuple(int(v) for v in f["bbox"]))  # type: ignore[arg-type]

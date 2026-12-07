@@ -1,7 +1,10 @@
 """Thử vòng học trên ảnh thật (OCR cache của spike): định vị ngược đáp án → suy ra rule → áp sang
 ảnh khác cùng loại. Đo: bao nhiêu ảnh học được, rule học từ ảnh A có trích đúng ảnh B không.
 
-    .venv/Scripts/python.exe eval/spike/learn_probe.py
+    .venv/Scripts/python.exe eval/spike/learn_probe.py [--pick]
+
+`--pick`: mô phỏng người dùng chọn ô khi số khớp nhiều ô (ADR-017), lấy ô mà profile seed của thư
+mục định vị được làm ô "đúng".
 """
 
 import json
@@ -13,8 +16,9 @@ from ocr_all import OUT as OCR_OUT  # noqa: E402
 from ocr_all import load_samples  # noqa: E402
 
 from specsnap.learning.derive import derive_field, spec_reproduces  # noqa: E402
-from specsnap.learning.localize import localize  # noqa: E402
-from specsnap.pipeline.run import extract_fields  # noqa: E402
+from specsnap.learning.localize import Localized, localize  # noqa: E402
+from specsnap.pipeline.locators import REGISTRY  # noqa: E402
+from specsnap.pipeline.run import extract_fields, load_profile  # noqa: E402
 from specsnap.pipeline.textlines import TextLine, main_cluster  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
@@ -24,6 +28,27 @@ def lines_of(key: str) -> list[TextLine]:
     d = json.loads((OCR_OUT / f"{key}.json").read_text(encoding="utf-8"))
     raw = [TextLine(x["text"], x["conf"], tuple(map(tuple, x["box"]))) for x in d["lines"]]
     return main_cluster(raw)[0]
+
+
+PICK = "--pick" in sys.argv
+
+
+def _picked(
+    key: str, lines: list[TextLine], field: str, truth: object, loc: Localized
+) -> Localized:
+    """Mô phỏng người dùng chọn ô khi mơ hồ (ADR-017): ô "đúng" = ô mà profile seed của thư mục
+    định vị được (oracle). Không có profile/locator hoặc ô đó không phải ứng viên → giữ nguyên."""
+    if loc.status != "ambiguous":
+        return loc
+    profile = load_profile(key.split("__")[0])
+    spec = (profile or {}).get("fields", {}).get(field, {})
+    if spec.get("locator") not in REGISTRY:
+        return loc
+    hit = REGISTRY[spec["locator"]](lines, spec).line
+    if hit is None:
+        return loc
+    line = next((c.line for c in loc.candidates if c.cell.box == hit.box), None)
+    return loc if line is None else localize(lines, truth, line=line)  # type: ignore[arg-type]
 
 
 def main() -> None:
@@ -40,6 +65,8 @@ def main() -> None:
             continue
         lines = lines_of(key)
         loc = {k: localize(lines, truth[k]) for k in ("in", "out")}
+        if PICK:
+            loc = {k: _picked(key, lines, k, truth[k], v) for k, v in loc.items()}
         st = {k: v.status for k, v in loc.items()}
         if any(v.status != "unique" for v in loc.values()):
             print(f"{key:34s} KHÔNG HỌC được: {st}")
