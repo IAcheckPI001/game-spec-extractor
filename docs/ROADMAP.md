@@ -45,6 +45,7 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [x] Lưu ảnh qua `ObjectStore` (thư mục cục bộ); janitor xóa ảnh theo retention
 - [x] Janitor: job treo, idempotency hết hạn, dữ liệu debug cũ, `integrity_check`/`VACUUM`, sao lưu hằng ngày ([ADR-011](DECISIONS.md))
 - [ ] Janitor: gọn mẫu/phiên bản template, gộp usage (Giai đoạn 2b, khi có dữ liệu)
+- [x] Ghi token vào/ra cho từng lần gọi Vision, cộng dồn qua các lượt thử và tra cùng thời gian xử lý theo job. [Kiểm thử retry, timeout và migration 0005](progress/log/2026-12-07-codex-vision-usage-metering.md)
 - [x] Rate limit trong bộ nhớ; idempotency `UNIQUE` trong SQLite
 - [x] Test: 28 test (API, hàng chờ/worker, janitor, storage, bảo mật) với pipeline stub
 

@@ -31,6 +31,204 @@
 | ADR-022 | Một lần review bằng IN/OUT, bộ học tự phân biệt ô bằng các ảnh đã duyệt | Accepted | 2026-12-07 |
 | ADR-023 | Chọn 120 ảnh đối chứng trong cùng nhóm màn hình | Accepted | 2026-12-07 |
 | ADR-024 | Mức 0: ảnh lạ dò các dòng Vision trong bộ nhớ dòng của mọi template | Accepted | 2026-12-07 |
+| ADR-025 | Luật cặp ô cho màn hình in lặp số không nhãn; cột chính cho positional; đối thủ đồng thuận | Accepted | 2026-12-07 |
+| ADR-026 | Positional tự học: hạng trong cùng kiểu ô + chữ ký cấu trúc nới cho ô 0/% | Accepted | 2026-12-07 |
+| ADR-027 | Tiêu đề màn hình của seed cứu ca matcher bỏ cuộc sát ngưỡng | Accepted | 2026-12-07 |
+| ADR-028 | Ghi token Vision theo từng lần gửi và cộng dồn theo job | Accepted | 2026-12-07 |
+| ADR-029 | Luật đa ô: một đại lượng in ở hai dòng có nhãn hoặc khác đơn vị được học làm cặp ô | Accepted | 2026-12-07 |
+| ADR-030 | Tách học nhận dạng màn hình khỏi học vị trí ô: template chỉ-Vision khi OCR không học được rule | Accepted | 2026-12-07 |
+| ADR-031 | Bộ nhớ vị trí trong cột cho nhánh Vision của template (keno) khi Vision không đọc được nhãn dòng | Accepted | 2026-12-07 |
+
+---
+
+## ADR-031 — Bộ nhớ vị trí trong cột cho nhánh Vision của template
+
+- **Trạng thái**: Accepted · 2026-12-07. Bổ sung ADR-019 (bộ nhớ dòng Vision) và ADR-027 (keno qua `seed:keno`).
+- **Bối cảnh**:
+  - Ở keno, OCR không đọc được số, nên IN/OUT chỉ đến từ Vision (2 lần đọc trực tiếp).
+  - Trên 10 job `seed:keno` ở DB dev, 4 job (3 ảnh khác nhau) trả **trống**. Vision đọc đúng mọi số trong cột MASTER nhưng không đọc được nhãn dòng: label null, `MASTER line 1`, `row 1`. Bộ nhớ tên dòng cũng không tìm được dòng.
+  - Ở mọi mẫu có nhãn, IN là số thứ 1 và OUT là số thứ 2 của cột MASTER (và PERIOD).
+- **Quyết định**:
+  1. **Học** (`vision_rows.learn_spec`, khóa `vision_spec[f].pos`):
+     - Chỉ học từ dòng **có nhãn**, thuộc **cột có tên**, ra đúng số người dùng xác nhận (theo đơn vị/làm tròn).
+     - Giữ **giao các vị trí** (cột, thứ tự trong cột) qua các mẫu. Keno: `CASH IN` có ở cả MASTER lẫn PERIOD, nên vị trí là {MASTER #1, PERIOD #1}.
+     - Ghi lại số dòng của từng cột ở các mẫu xác nhận, và đếm `n` mẫu.
+     - Mâu thuẫn với vị trí cũ thì học lại từ mẫu mới (`n = 1`).
+  2. **Dùng** (`run.apply_position_memory`), chỉ ở nhánh Vision của template (profile chỉ có locator Vision, vd `seed:keno`):
+     - Nhánh này luôn đọc mọi dòng bằng Vision song song với 2 lần đọc trực tiếp (+1 lần gọi Vision mỗi ảnh). Nhờ vậy review luôn có dữ liệu để dạy vị trí.
+     - Chỉ điền trường mà Vision **không trả được số nào**. Không bao giờ thay số Vision đã đọc.
+     - Chỉ điền khi `n ≥ 2`, mỗi cột có số dòng **đã gặp ở mẫu xác nhận**, và mọi vị trí cho cùng một giá trị.
+  3. Kết quả luôn `needs_review`, gắn `vision_position_memory` và check cùng tên.
+- **Ràng buộc giữ nguyên**:
+  - Không suy ra số: giá trị là chuỗi Vision đọc được, chỉ quy đổi theo cách đã học.
+  - Vision không bao giờ là nguồn duy nhất cho `accepted`.
+  - Không bật cho cột không tên: mô phỏng trên DB dev cho thấy làm vậy gây 6 lượt trường sai (Meters / BILL TOTALBILL).
+- **Phương án đã cân nhắc**:
+  - *Seed dùng bộ nhớ tên dòng*: đo trên keno không có lợi. Khi Vision đọc được nhãn thì đã đúng sẵn (ADR-027 + ADR-020).
+  - *Bật cho mọi nhánh Vision và cột không tên*: không lấp thêm chỗ trống nào, lại gây sai.
+  - *Chỉ nhận đúng số dòng của mẫu mới nhất*: từ chối nhầm ảnh 8 dòng sau một mẫu Vision gộp giờ + ngày (7 dòng).
+- **Hệ quả**:
+  - Mô phỏng theo thời gian bằng code thật trên 10 job `seed:keno` ở DB dev: 4 job trống (3 ảnh) được điền **8/8 trường đúng, sai 0**. DB eval không có job `seed:keno` nào.
+  - Replay hai lượt toàn bộ ảnh, bật so với tắt: dev (257 ảnh) lượt 1 157 → 161, lượt 2 205 → 209. Chỉ 4 job keno đổi; các nhóm khác và số sai im lặng không đổi. Eval (192) không đổi.
+  - **Rủi ro còn lại**: ảnh cắt mất dòng đầu cột có cùng số dòng với một mẫu đã gặp (vd 7) sẽ trỏ nhầm sang dòng kế. Vì vậy kết quả luôn cần xác nhận. Chưa có mẫu như vậy, và góc chụp chưa được kiểm.
+  - Số Vision đọc sai (vd 5472: 4584.10 thay vì 4884.10) không được cứu, vì keno không có nguồn thứ hai.
+  - Code: `pipeline/vision_rows.py` (`column_positions`, `_learn_position`, `predict_position`), `pipeline/run.py` (`apply_position_memory`, cờ `POS_MEMORY`). Test: `tests/test_position_memory.py`.
+
+## ADR-030 — Tách học nhận dạng màn hình khỏi học vị trí ô: template chỉ-Vision
+
+- **Trạng thái**: Accepted · 2026-12-07. Bổ sung ADR-019 (bộ nhớ dòng Vision) và ADR-024 (Mức 0).
+- **Bối cảnh**:
+  - Một review dạy hai điều độc lập: (a) ảnh thuộc màn hình nào, (b) IN/OUT nằm ở ô OCR nào.
+  - Trước đây (a) chỉ được học khi (b) thành công. Review `unlocalized` (OCR không đọc ra số, VD keno; hoặc OCR đọc lệch một chữ số) hay `ambiguous` trên nhánh Vision tổng quát không gắn template nào, nên `_learn_vision` bỏ qua.
+  - Kết quả: không có bộ nhớ dòng Vision, Mức 0 không có gì để dò, và ảnh sau cùng màn hình lặp lại lỗi.
+  - Kiểm duyệt ngày 2026-12-07 đếm được review có dòng Vision chứa đúng đáp án ở dòng có tên nhưng không được học: eval 21, dev 25 ([nhật ký](progress/log/2026-12-07-claude-learning-loop-audit.md)).
+- **Quyết định**:
+  1. **Template chỉ-Vision**. Điều kiện: review không học được rule OCR (`unlocalized`/`ambiguous`), job không gắn template nào, và Vision đọc đúng **cả hai** số ở dòng có tên (`learn_spec` = `learned`). Khi đó bộ học tạo template học với `settings.vision_only = true`, gồm vân tay và `vision_spec`, **không có phiên bản / rule OCR**.
+  2. **Không tạo trùng**. Mọi template chỉ-Vision "nhận" ảnh (bộ nhớ tìm thấy dòng cho ít nhất một trường) được cập nhật bằng `learn_spec`: thu hẹp, hoặc học lại nếu dự đoán sai. Nhờ vậy hai bộ nhớ không cãi nhau ở ảnh sau (`memory_conflict`). Không template nào nhận thì tạo mới. Job được gắn `template_id` của template đó.
+  3. Template chỉ-Vision **không vào matcher**. Template này chỉ góp bộ nhớ dòng vào `TemplateStore.info` dưới khóa `vision:<id>`, để Mức 0 dò ở nhánh Vision tổng quát.
+  4. Review `ambiguous` trên template sẵn có giờ cũng học bộ nhớ dòng Vision, nhưng **không bao giờ xóa bộ nhớ cũ** (`reset` → bỏ qua, trả `kept`), vì template đó có thể do matcher chọn nhầm.
+- **Ràng buộc giữ nguyên**:
+  - Vision không bao giờ là nguồn duy nhất cho `accepted`: Mức 0 luôn `needs_review`, và nhánh Vision tổng quát không có `would_accept`.
+  - Bộ nhớ chỉ ghi dòng mà Vision thật sự đọc ra đúng số, không ghi số người dùng.
+  - Cách làm tròn chỉ chốt khi các mẫu đủ phân biệt. Một mẫu 4884.10 → 4884 chưa phân biệt cắt với làm tròn, nên ảnh có phần lẻ ≥ .50 vẫn chưa được đề xuất.
+- **Phương án đã cân nhắc**:
+  - *Đưa template chỉ-Vision vào matcher*: cần một nhánh pipeline mới (profile Vision theo template). Để sau, khi đã sửa matcher.
+  - *Học vào template matcher chọn kể cả khi `reset`*: có thể ghi đè bộ nhớ đúng của màn hình khác.
+- **Hệ quả**:
+  - Replay hai lượt cho **kết quả không đổi** so với ADR-029 ở cả hai DB: eval 108/155, dev 126/171 trên cùng 218 ảnh. Không ảnh nào đổi đúng/sai.
+  - Chỉ 3 template chỉ-Vision được tạo; 3 lần `kept` chặn việc xóa bộ nhớ.
+  - Lý do lợi ích bằng 0 trên dữ liệu cũ:
+    - 20/34 review `unlocalized` ở dev là ảnh cũ chưa có bản đọc mọi dòng của Vision, nên không có gì để học. Luồng thật hiện luôn đọc mọi dòng ở nhánh tổng quát (ADR-024).
+    - Màn keno đi qua `seed:keno` (ADR-027), mà nhánh Vision của seed chưa dùng bộ nhớ dòng đã học.
+    - Ca monster mà template chỉ-Vision sửa được thì đã đúng sẵn nhờ ADR-029.
+  - Giữ thay đổi vì nó an toàn và có test, nhưng **chưa có bằng chứng lợi ích**. Cần đo trên ảnh mới qua server thật.
+  - Code: `learning.service._learn_vision`, `_learn_vision_only`, `_vision_only_rows`, `load_templates`. Test: `tests/test_vision_only.py`.
+
+## ADR-029 — Luật đa ô: một đại lượng in ở hai dòng có nhãn hoặc khác đơn vị
+
+- **Trạng thái**: Accepted · 2026-12-07. Mở rộng ADR-025; giữ nguyên ADR-022 cho hai đại lượng khác nhau chỉ trùng số.
+- **Bối cảnh**:
+  - Replay hai lượt cho thấy chỉ 120/192 ảnh (DB eval) trích đúng khi đưa lại **chính ảnh đã có đáp án** ([nhật ký](progress/log/2026-12-07-claude-learning-loop-audit.md)).
+  - 45/72 ca còn sai có cùng một nguyên nhân: số đúng nằm ở hai dòng có nhãn của cùng một đại lượng. VD `TOTAL OUT` = `TOTAL DROP POINTS`; `TOTAL DROP BOX` (cent) = `BILLS IN` (đô).
+  - Review luôn ra `ambiguous`, vì hai lý do:
+    - ADR-025 chỉ ghép ô không nhãn, cùng đơn vị;
+    - ảnh phân biệt mà ADR-022 chờ không bao giờ đến, vì hai ô luôn bằng nhau.
+  - Hệ quả là không học rule, không thêm vân tay, không học bộ nhớ Vision.
+- **Quyết định**:
+  1. `pair_up(loc, lines, field)`: khi số khớp đúng hai ô có cùng giá trị sau quy đổi và cùng cách khớp làm tròn, bộ học ghép thành cặp, kể cả khi ô có nhãn hoặc khác đơn vị. Vẫn giữ `ambiguous` khi:
+     - cả hai nhãn đều gọi tên trường (`OUT PAID` / `OUT OTHER`), hoặc
+     - một nhãn gọi tên trường kia (`IN OTHER` khi tìm OUT).
+     Đây là hai đại lượng khác nhau chỉ trùng số; ADR-022 xử lý như cũ.
+  2. Nhãn "gọi tên trường" khi có từ `IN`/`OUT` đứng riêng, hoặc dính sau một từ ≥ 3 chữ (`TOTALOUT`, `BILLSIN`). `COIN`, `POINTS`, `WIN` không tính.
+  3. Ô chính theo thứ tự ưu tiên: ô có nhãn gọi tên trường → ô có nhãn → ô đứng trước.
+  4. Ô cặp lưu **đơn vị riêng** trong `pair.unit`. Định dạng và cách làm tròn vẫn theo ô chính. Template cũ không có `pair.unit` thì dùng đơn vị ô chính.
+  5. Khi trích, hai ô được coi là khớp nếu bằng nhau, hoặc bên còn phần lẻ cắt/làm tròn ra đúng bên kia. Lệch thì gắn `pair_disagree`; mất một ô thì gắn `pair_missing`, như ADR-025.
+- **Phương án đã cân nhắc**:
+  - *Chờ ảnh phân biệt (ADR-022)*: không bao giờ đến với cùng một đại lượng. Ngoài ra `screen_group_key` không trùng ở 0/98 cặp ảnh cùng máy.
+  - *Ghép mọi cặp có nhãn, không xét tên trường*: học nhầm `IN OTHER` làm bản in lại của OUT (test `conflicting_pair`).
+  - *Chọn đại một ô*: sai im lặng khi hai ô thật sự khác đại lượng. Với cặp ô, ảnh sau lệch số sẽ hiện thành `pair_disagree`, và review của ảnh đó chính là ảnh phân biệt.
+- **Hệ quả**:
+  - Replay hai lượt (bộ đệm Vision), đúng cả hai trên lượt 1 và lượt 2 (lượt 2 là ảnh đã có đáp án):
+
+    | DB | Lượt 1 | Lượt 2 | Sai không cờ (lượt 1 / lượt 2) | `ambiguous` (lượt 1) |
+    |---|---|---|---|---|
+    | eval, 192 ảnh | 94 → 108 | 120 → 155 | 6 → 5 / 10 → 1 | 50 → 5 |
+    | dev, 218 ảnh | 111 → 126 | 137 → 171 | 4 → 3 / 8 → 1 | 54 → 7 |
+
+  - Template học đang dùng tăng 14 → 31 ở cả hai DB, vì nhiều review giờ sinh rule. Cần gộp template và sửa matcher sau đó.
+  - So với bản thử ghép mọi cặp (eval 113/162), luật tên trường giữ lại khoảng 5 ảnh mơ hồ để đổi lấy không học nhầm `IN OTHER`/`OUT OTHER`.
+  - Code: `learning.localize.names_field`, `pair_up`; `service._learn_ocr`; `derive.pair_location`; `run.extract_fields`, `_same_quantity`. Test: `tests/test_multi_cell.py`; cập nhật `tests/test_disambiguation.py` (OUT của màn RECORD giờ học thẳng).
+
+## ADR-028 — Ghi token Vision theo từng lần gửi và cộng dồn theo job
+
+- **Trạng thái** Accepted · 2026-12-07.
+- **Bối cảnh** Một job có thể đọc nhiều biến thể song song, đọc mọi dòng, gặp retry ở SDK hoặc ở worker, và nhận phản hồi sau hạn chót.
+- **Quyết định** Ghi mỗi lần gửi ở HTTP client của SDK. Gắn job và lượt worker vào từng reader. Ghi chi tiết và cập nhật tổng trong cùng transaction SQLite. Khi thiếu usage, giữ tổng đã biết theo từng chiều và đánh dấu `partial`.
+- **Phương án đã cân nhắc** Chỉ lấy usage trong `Worker._complete` sẽ bỏ qua các lượt lỗi và phản hồi về muộn.
+- **Hệ quả** Có thể tra chi phí theo số token đã đo và thời gian của lượt worker gần nhất. Các job lịch sử mang trạng thái `legacy_unknown`. [Schema và truy vấn](ARCHITECTURE.md#usage_events)
+
+## ADR-027 — Tiêu đề màn hình của seed cứu ca matcher bỏ cuộc sát ngưỡng
+
+- **Trạng thái**: Accepted · 2026-12-07. Bổ sung ADR-015 và ADR-018.
+- **Bối cảnh**: Màn TERMINAL AUDIT (keno, font điểm ảnh): OCR không đọc ra chữ số nào, chỉ đọc nhãn và tiêu đề (`TERHINAL AUDIT`). Matcher xếp seed `keno` đứng đầu nhưng điểm 0.53–0.68 < 0.7, nên ảnh rơi về Vision tổng quát. Không có template nên review luôn `unlocalized`, không học được gì (kể cả bộ nhớ dòng Vision và cách làm tròn). Người dùng sửa OUT (bỏ phần lẻ) lần nào cũng gặp lại lỗi cũ: 10 review trên DB dev và eval. `screen.title_anchor` có trong mọi profile seed nhưng chưa code nào dùng.
+- **Quyết định**:
+  1. Khi matcher bỏ cuộc (dưới ngưỡng hoặc mơ hồ), xét **ứng viên đứng đầu**. Nếu đó là seed, điểm ≥ `TITLE_FLOOR` (0.5), và một dòng OCR khớp mờ **trên cả dòng** (≥ `ANCHOR_MIN` 0.85) với một `title_anchor` của seed đó → dùng seed. Trường gắn `title_anchor`, kèm check `title_anchor`.
+  2. Không cứu nếu một ứng viên seed khác (điểm ≥ 0.5) cũng có tiêu đề trên ảnh, nếu seed không dùng được (chưa có locator, hoặc chỉ có Vision mà cổng đóng).
+  3. Template tự học không có tiêu đề nên không áp dụng. Kết quả vẫn `needs_review`.
+  4. Từ đó, review trên seed chỉ có Vision (keno) đi đường học cách làm tròn của seed (ADR-020), không cần OCR định vị ô.
+- **Phương án đã cân nhắc**:
+  - *Hạ ngưỡng matcher*: ảnh hưởng mọi loại màn hình; khác loại có thể lên 0.65.
+  - *Khớp tiêu đề theo chuỗi con*: `Meters`/`MISC CREDIT METER` dễ khớp nhầm chữ trên màn khác. Chọn khớp cả dòng.
+  - *Tạo template "chỉ Vision" từ ảnh lạ `unlocalized`*: lớn hơn, cần thiết kế riêng; để sau.
+- **Hệ quả**:
+  - Chạy pipeline thật (Vision thật) trên photo_5549/5550/5551: cả ba nhận `seed:keno` qua tiêu đề, IN đúng; OUT đúng chữ số nhưng còn phần lẻ (`rounding: TBD`, Q-001) cho tới khi review đầu tiên học cách làm tròn.
+  - Replay DB eval 192 ảnh: đúng cả hai 89 → 94; DB dev 207 ảnh: 103 → 109; sai không cờ không đổi (6 và 4). Phần lớn lợi ích đến từ màn Meters (tiêu đề `Meters`) và một ảnh lol.
+  - Replay không mô phỏng được seed chỉ có Vision (keno hiện là "none" trong replay) — số keno phải đo trên luồng thật.
+
+---
+
+## ADR-026 — Positional tự học: hạng trong cùng kiểu ô + chữ ký cấu trúc nới cho ô 0/%
+
+- **Trạng thái**: Accepted · 2026-12-07. Bổ sung ADR-012 và ADR-025.
+- **Bối cảnh**: Template positional tự học lưu chữ ký là chuỗi kiểu ô **chính xác** của một ảnh mẫu. Giữa các ảnh cùng màn hình (firelink), OCR hay đọc thừa/sót ô `$0.00`, ô `%`, hoặc chụp rộng hơn mẫu nên thêm ô 0 ở đầu cột. Kết quả: gần như mọi trường học positional mang `structure_mismatch` (46 trường trên replay DB eval), kể cả khi trích đúng.
+- **Quyết định**:
+  1. Bộ học lưu vị trí dạng `{kind: K, rank: r}`: ô kiểu K thứ r (đếm từ 0) trong danh sách ô số, thay vì chỉ số tuyệt đối. Ô 0/% thừa hoặc thiếu không làm lệch hạng của ô tiền.
+  2. Chữ ký cấu trúc học (`loose_signature`): mỗi đoạn Z/P liên tiếp dài n chịu `n±1` (tối thiểu 1); đoạn Z/P ở hai đầu được phép biến mất, và hai đầu chuỗi cho phép thêm ô Z/P. Đoạn M/N **giữ đúng số lượng**: ô tiền thừa/thiếu (thứ làm lệch hạng) vẫn ra `structure_mismatch`.
+  3. Seed và template cũ (`after`/`skip`/`index`) không đổi cách chạy.
+- **Phương án đã cân nhắc**:
+  - *Căn chỉnh chuỗi (SequenceMatcher) giữa chuỗi lớp ô của mẫu và của ảnh, M và N gộp một lớp*: đo replay làm sai không cờ 6 → 16, vì màn toàn ô số căn chỉnh không mang thông tin. Thêm điều kiện "có mốc hai phía" thì giảm còn 7 nhưng đúng cả hai 88 → 86. Bỏ.
+  - *Gộp M và N trong chữ ký* (chịu mất `$`): ô 0 đọc thành số không `$` (N) sẽ được đếm như ô tiền và làm lệch hạng âm thầm. Không làm.
+  - *Bỏ hẳn chữ ký*: vi phạm ADR-012.
+- **Hệ quả**:
+  - Replay DB eval 192 ảnh (bộ đệm Vision), so với ADR-025: đúng cả hai 88 → 89; sai không cờ 6 → 6; trường học mang `structure_mismatch` 46 → 42; trường học đúng và sạch 30 → 35.
+  - Replay DB dev 163 ảnh: đúng cả hai 69 → 70; sai không cờ 4 → 4.
+  - Một ảnh xấu đi (dan-1796373553517: OUT rỗng, có cờ), do thứ tự học tạo template khác.
+  - Phần lớn `structure_mismatch` còn lại là ảnh mất ô tiền đầu cột (ảnh cắt) hoặc M/N lẫn nhau — cố ý vẫn gắn cờ.
+
+---
+
+## ADR-025 — Luật cặp ô cho màn hình in lặp số không nhãn; cột chính cho positional; đối thủ đồng thuận
+
+- **Trạng thái**: Accepted · 2026-12-07. Bổ sung ADR-012, ADR-018 và ADR-022.
+- **Bối cảnh**: Màn Accounting (firelink) là một cột khoảng 25 ô số, không có chữ nhãn. IN được in hai lần (ô thứ 8 và thứ 10), OUT cũng hai lần (ô thứ 17 và thứ 24). Hai ô luôn bằng nhau, nên ADR-022 không bao giờ tách được: mọi review firelink ngày 07/12 kết thúc `ambiguous` và không học được gì. Thêm vào đó, locator positional đếm mọi ô số trên ảnh nên bị lệch bởi hai thứ:
+  - số huy hiệu lẻ ở mép phải (`24`, `25`, `28`);
+  - `$0.00` bị OCR đọc lệch (`S0.00`, `$O.00`, `吉典S0.00`, đọc ngược thành `00'05`, `00'0S`, `00.OS`).
+  
+  Hầu như ảnh firelink nào cũng bị `structure_mismatch`.
+- **Quyết định**:
+  1. **Cặp ô khi học.** Ở một trường, số khách gửi có thể khớp ĐÚNG HAI ô. Nếu hai ô đó cùng giá trị, cùng đơn vị, cùng cách làm tròn, và **cả hai không có chữ nhãn dòng**, thì bộ học coi đó là cặp ô (`pair_up`). Ô đứng trước là ô chính, ô sau là ô cặp; FieldSpec lưu ô cặp trong khóa `pair`. Ô cặp chỉ mang vị trí, còn khi trích thì đơn vị và cách làm tròn luôn theo ô chính. Hai ô có nhãn khác nhau (VD `OUT PAID 50` và `OUT OTHER 50`) chỉ trùng số, nên vẫn `ambiguous` như cũ.
+  2. **Cặp ô khi trích.** Đọc cả hai ô:
+     - khớp → không gắn cờ;
+     - lệch → giữ ô chính, gắn `pair_disagree`;
+     - một ô không ra số → dùng ô còn lại (vẫn là ô OCR đọc thật theo template), gắn `pair_missing`.
+     
+     Không bao giờ chọn hộ giữa hai số lệch nhau. Cả hai cờ đều làm trích xuất không còn "sạch".
+  3. **`$0.00` đọc lệch vẫn là ô Z.** `kind_of` nhận các dạng: `O` thay `0`, rác không-ASCII phía trước, và đọc ngược. `10.00`, `50.00`, `$0.10` không đổi kiểu.
+  4. **Cột chính.** Positional có thêm tùy chọn `column: main`: chỉ đếm nhóm ô chồng nhau theo chiều ngang đông nhất. Bộ học ưu tiên spec cột chính và chỉ rơi về cách đếm toàn ảnh nếu spec cột chính không tái lập được. Seed giữ nguyên, vì thêm `column: main` cho `slot_audit` không cải thiện gì trên replay.
+  5. **Đối thủ đồng thuận.** Khi matcher báo mơ hồ, nếu mọi template đối thủ (điểm ≥ ngưỡng nhận) đều trích sạch và ra cùng IN/OUT, thì dùng template đứng đầu. Trường gắn `rivals_agree`, kèm check `rivals_agree`. Chỉ một đối thủ lệch, có cờ hoặc không trích được → giữ đường cũ.
+- **Phương án đã cân nhắc**:
+  - *Chọn đại ô đầu tiên khi hai ô bằng nhau*: có thể học nhầm một ô chỉ trùng số. Luật cặp đòi hai ô không nhãn và kiểm lại ở mọi ảnh sau, nên học nhầm sẽ lộ ra thành `pair_disagree` thay vì sai im lặng.
+  - *Coi cặp khớp là đủ để bỏ `structure_mismatch`*: không làm. Hai ô cùng lệch chỉ số có thể cùng rơi vào ô `$0.00` và vẫn "khớp" ở số 0.
+  - *Viết riêng luật cho firelink*: vi phạm ADR-004. Luật cặp, cột chính và đối thủ đồng thuận đều chung cho mọi loại màn hình.
+- **Hệ quả**:
+  - Replay DB eval 192 ảnh, với bộ đệm Vision:
+    - đúng cả hai 84 → 88;
+    - trường sai mà không có cờ nào 7 → 6;
+    - review `ambiguous` 66 → 52.
+  - Replay DB dev 163 ảnh:
+    - đúng cả hai 62 → 69;
+    - sai không cờ 5 → 4.
+  - Riêng nhóm firelink:
+    - eval đúng cả hai 4/11 → 6/11;
+    - dev 3/12 → 8/12;
+    - không còn review firelink nào `ambiguous`.
+  - Còn tồn tại:
+    - Số template học tăng (eval: 12 → 18 template còn dùng). Một màn hình vẫn có thể sinh vài template, vì chữ ký cấu trúc học từ một ảnh là chuỗi chính xác. Trước đây seed `slot_audit` khớp đúng 5 ảnh firelink, nay thì không:
+      - 3 ảnh: matcher mơ hồ giữa seed và template mới, các đối thủ lại không trích sạch, nên ảnh rơi về Vision.
+      - 2 ảnh: khớp một template học từ biến thể "Master Accounting" và trích sai, nhưng có gắn cờ.
+    - Ô cặp lệch chỉ số vẫn gắn `structure_mismatch` (có cờ, không im lặng).
+  - Replay có thêm chỉ số "sai không cờ" để tách sai thật sự im lặng khỏi sai đã gắn cờ.
+  - [Nhật ký](progress/log/2026-12-07-claude-real-flow-eval.md)
 
 ---
 

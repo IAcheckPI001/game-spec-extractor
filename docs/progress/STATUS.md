@@ -1,9 +1,11 @@
 # Trạng thái dự án
 
-> Cập nhật lần cuối: 2026-12-07 bởi claude (đánh giá luồng thật 39 ảnh khách ngày 07/12)
+> Cập nhật lần cuối: 2026-12-08 bởi codex (tư vấn triển khai Docker)
 > File này **ghi đè** — luôn phản ánh hiện tại. Lịch sử nằm trong [log/](log/).
 
 ## Giai đoạn hiện tại
+
+[Báo cáo HTML](../reports/kien-truc-luong-trich-xuat.html) gồm ba sơ đồ, thuyết minh và số đo kiểm thử. [PDF ba sơ đồ](../reports/so-do-kien-truc-specsnap.pdf) dùng để trình chiếu.
 
 **Giai đoạn 1 — Khung dịch vụ** (phần lớn xong): API + hàng chờ bền (SQLite) + worker + janitor + `/ui`; 152 test. Còn: webhook, `image_url`, pre-commit, kiểm chứng Docker.
 
@@ -13,13 +15,38 @@
 
 | Task | Agent / người | Bắt đầu | Ghi chú |
 |---|---|---|---|
-| — | — | — | — |
+| Hiển thị usage và từng lần gọi Vision trong /ui | codex | 2026-12-07 | API đọc theo quyền sở hữu job, giao diện và kiểm thử. |
 
 ## Tiếp theo (theo thứ tự ưu tiên)
+
+**Kiểm duyệt vòng học (replay hai lượt).** Lượt 2 đưa lại chính các ảnh đã có đáp án, sau khi đã học hết.
+- DB eval: chỉ 120/192 ảnh đúng ở lượt 2. DB dev: 137/218.
+- Nguyên nhân lớn nhất (45/72 ca eval): cùng một đại lượng được in ở 2 ô có nhãn hoặc khác đơn vị, nên review luôn `ambiguous` và không học gì. Cả vân tay lẫn bộ nhớ Vision cũng bị chặn theo.
+- `screen_group_key` không trùng ở 0/98 cặp ảnh cùng máy, nên ADR-022 gần như không chạy.
+- **Luật đa ô đã cài, chưa commit** ([ADR-029](../DECISIONS.md)). Replay hai lượt:
+  - eval: lượt 1 94 → 108, lượt 2 120 → 155, sai không cờ ở lượt 2 10 → 1, `ambiguous` 50 → 5;
+  - dev: lượt 1 111 → 126, lượt 2 137 → 171, sai không cờ ở lượt 2 8 → 1, `ambiguous` 54 → 7;
+  - template học 14 → 31 ở cả hai DB, nên cần gộp template.
+  - Chưa chạy trên server thật. Server đang chạy cần khởi động lại mới nạp code mới.
+- **Template chỉ-Vision đã cài, chưa commit** ([ADR-030](../DECISIONS.md)). Replay không đổi kết quả ảnh nào: dữ liệu cũ phần lớn thiếu bản đọc mọi dòng của Vision, còn keno đi qua `seed:keno`. Cần đo trên ảnh mới qua server thật.
+- **Bộ nhớ vị trí trong cột cho keno đã cài, chưa commit** ([ADR-031](../DECISIONS.md)).
+  - Mô phỏng theo thời gian trên 10 job `seed:keno` ở DB dev: 4 job trống (3 ảnh) được điền 8/8 trường đúng, sai 0.
+  - Replay hai lượt (2026-12-08, replay giờ mô phỏng nhánh Vision của template): dev 257 ảnh, lượt 1 157 → 161, lượt 2 205 → 209; chỉ 4 job keno đổi, sai im lặng không đổi; eval 192 ảnh không đổi (không có job `seed:keno`).
+  - Chỉ cột có tên; kết quả luôn `needs_review`.
+  - Nhánh Vision của keno giờ tốn +1 lần gọi Vision mỗi ảnh.
+  - Chưa kiểm góc chụp; rủi ro còn lại là ảnh cắt mất dòng đầu cột. Cần thử trên server thật với ảnh keno mới.
+- Tiếp theo theo thứ tự:
+  1. Chạy server thật với ảnh keno mới (chụp nghiêng, cắt mép, máy keno khác) để kiểm ADR-029..031.
+  2. Học âm + học đơn vị.
+  3. Matcher láng giềng gần + gộp template.
+  4. Hồi quy chéo.
+
+[Chi tiết](log/2026-12-07-claude-learning-loop-audit.md)
 
 Với vòng học, ưu tiên kiểm chứng bộ nhớ tên dòng Vision ở các nhóm chưa có template OCR, sau đó thử đọc lại vùng số bằng OCR cục bộ. Phép thử theo trình tự ảnh gợi ý đúng 4/20 ca `unlocalized`. [Kết quả chi tiết](log/2026-12-07-codex-numeric-review-learning.md)
 
 1. Hoàn tất Giai đoạn 1: kiểm chứng `docker compose up` trên máy có Docker; webhook có chữ ký + retry; pre-commit; (tùy) artifacts, `image_url` — [ROADMAP §3](../ROADMAP.md#giai-đoạn-1--khung-dịch-vụ-tuần-2)
+   - Khi kiểm chứng Docker, build image có extra `ocr` rồi đối chiếu IN/OUT trên một ảnh có đáp án. [Hướng dẫn chuẩn bị server](log/2026-12-08-codex-docker-deployment-advice.md)
 2. ~~Lưu ảnh kiểm thử~~ — hiện có 24 ảnh trong 6 thư mục, 5 ảnh có đáp án `confirmed` (xem [datasets/README.md](../../datasets/README.md)). Xin khách xác nhận đáp án còn mở và cung cấp file gốc.
 3. ~~Spike Giai đoạn 2b~~ — xong: định vị ngược khả thi (trừ keno: OCR không đọc được font điểm ảnh); nhận dạng loại bằng chữ+cấu trúc chưa đủ. Làm **Giai đoạn 2** (cắt/nắn màn hình, OCR, locator) trước, rồi spike lại nhận dạng loại — [ROADMAP 2b](../ROADMAP.md), [nhật ký](log/2026-12-03-claude-screen-type-learning-design.md)
 4. Giai đoạn 2 (đang làm, lát cắt đầu xong): pipeline v1 chạy thật cho `lol`. `positional` + profile bảng đỏ/Meters/slot_audit xong. Còn: cắt/nắn màn hình + quality gate, `table_cell` + bộ đọc số keno, nhận dạng loại màn hình
@@ -34,6 +61,7 @@ Với vòng học, ưu tiên kiểm chứng bộ nhớ tên dòng Vision ở cá
 
 | Việc | Chờ gì | Tham chiếu |
 |---|---|---|
+| Kích hoạt ghi token trên dịch vụ dev đang chạy | DB dev đã lên 0005. Theo lựa chọn của người dùng, Uvicorn tiếp tục chạy bản đã nạp và sẽ dùng mã mới ở lần khởi động kế tiếp. | [Kiểm thử và bàn giao](log/2026-12-07-codex-vision-usage-metering.md) |
 | Kích hoạt nhãn `keno` | Quy tắc phần thập phân | [Q-001](../OPEN_QUESTIONS.md) |
 | Nguồn OCR B (Vision LLM) | Khách cho phép gửi ảnh ra ngoài | [Q-005](../OPEN_QUESTIONS.md) |
 | Eval có ý nghĩa | Bộ ảnh + đáp án (≥ 30–50/nhãn) | ROADMAP Giai đoạn 0 |
@@ -54,8 +82,44 @@ Ngày 2026-12-07 chạy luồng thật trên 39 ảnh khách mới (`img/**`), t
 **Mức 0** đã cài ([ADR-024](../DECISIONS.md)): ảnh lạ dò các dòng Vision trong bộ nhớ dòng của mọi template, và `predict` gộp các dòng cùng giá trị sau quy đổi.
 - Trên 18 ảnh rơi về Vision của đợt chạy: đúng cả hai 3/18 → 9/18, sai 0.
 - Replay 192 ảnh: đúng cả hai 79 → 84, không trường nào xấu đi.
-- Chưa chạy lại trên server thật; chưa commit.
-- Tiếp theo: thẻ template trong prompt Vision (Mức 1–2), luật cặp ô cho firelink, bộ đọc số keno.
+- Đã commit (7539e84). Upload lại 18 ảnh Vision trên server eval: đúng cả hai 9/18, không trường nào sai.
+
+**Luật cặp ô** đã cài, chưa commit ([ADR-025](../DECISIONS.md)). Khi hai ô không nhãn cùng số, bộ học ghép chúng thành cặp. Positional có thêm `column: main` và nhận `$0.00` bị OCR đọc lệch. Khi matcher mơ hồ, các template đối thủ đồng thuận thì dùng được kết quả.
+- Replay DB eval 192 ảnh:
+  - đúng cả hai 84 → 88;
+  - sai không cờ 7 → 6;
+  - `ambiguous` 66 → 52.
+- Replay DB dev 163 ảnh: đúng cả hai 62 → 69.
+- Nhóm firelink:
+  - eval 4/11 → 6/11, dev 3/12 → 8/12;
+  - không còn review firelink nào `ambiguous`.
+- Còn tồn tại:
+  - Số template học tăng (eval 12 → 18).
+  - 3 ảnh firelink trước khớp seed `slot_audit`, nay rơi về Vision vì matcher mơ hồ.
+**Spike Vision nhận dạng màn hình** (88 ảnh):
+- Vision không nhận ra tên game: 84/88 ảnh không có tên. Hãng chỉ đọc được khi in trên màn hình (keno: Leisure Time Tech).
+- Đặc trưng mô tả màn hình (tiêu đề/menu, nhãn dòng, bố cục, màu) giúp đoán nhóm game theo thứ tự upload:
+  - dấu vân tay OCR: 23/28;
+  - Vision: 27/28;
+  - OCR + Vision: 28/28.
+- Đưa đặc trưng Vision vào chọn template khi matcher bỏ cuộc (cờ thử trong replay, 192 ảnh):
+  - đúng cả hai 88 → 92 ở ngưỡng tốt nhất; ngưỡng 0.7 lại tụt còn 85;
+  - không có sai im lặng mới.
+- Nút thắt là template trích sai sau khi đã nhận đúng loại màn hình: trong 65 ảnh vẫn rơi về Vision, chỉ 3 ảnh có sẵn template trích đúng. Chưa đưa vào pipeline. [Chi tiết](log/2026-12-07-claude-real-flow-eval.md)
+
+**Nới chữ ký cấu trúc** đã cài, chưa commit ([ADR-026](../DECISIONS.md)). Positional tự học định vị theo hạng trong cùng kiểu ô; chữ ký chịu ±1 ô 0/% và thêm/bớt ô 0/% ở hai đầu, ô tiền giữ đúng số lượng.
+- Replay DB eval: đúng cả hai 88 → 89, sai không cờ 6 → 6, trường học có `structure_mismatch` 46 → 42, trường học đúng và sạch 30 → 35.
+- Replay DB dev: đúng cả hai 69 → 70, sai không cờ 4 → 4.
+- `structure_mismatch` còn lại: mất ô tiền đầu cột (ảnh cắt) và M/N lẫn nhau, cố ý vẫn gắn cờ.
+
+**Tiêu đề seed cứu matcher** đã cài, chưa commit ([ADR-027](../DECISIONS.md)). Màn TERMINAL AUDIT (keno) trước rơi về Vision tổng quát, review luôn `unlocalized` ("OCR chưa đủ bằng chứng") và lặp lỗi. Nay nhận `seed:keno` nhờ tiêu đề; lần sửa đầu học cách làm tròn OUT.
+- Pipeline thật trên photo_5549/5550/5551: cả ba nhận `seed:keno`, IN đúng, OUT đúng chữ số (còn phần lẻ tới khi học làm tròn).
+- Replay: eval 89 → 94, dev (207 ảnh) 103 → 109, sai không cờ không đổi. Replay không mô phỏng seed chỉ có Vision.
+
+- Tiếp theo:
+  - làm template trích đúng: gộp template trùng màn hình, OCR lại vùng số;
+  - thẻ template trong prompt Vision (Mức 1–2);
+  - bộ đọc số keno.
 
 Kiểm duyệt nhóm Accounting đến 10:12:32 ngày 07/12. Cả 6 lượt trên 4 tệp đều chưa trả đúng cặp ở lần đầu. Trên photo_5461, hai trường có cờ `structure_mismatch` nhưng trả 0. Thử nghiệm giữ nhiều vị trí đồng thuận, học từ các ảnh trước trong ngày, gợi ý đúng 3/3 tệp mới tiếp theo. [Chi tiết và giới hạn](log/2026-12-07-codex-accounting-review-audit.md)
 

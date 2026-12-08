@@ -79,6 +79,23 @@ curl https://<host>/v1/extractions \
 
 Scope: `extractions:read`. Trả object [`Extraction`](#extraction).
 
+Thêm `?include_vision_calls=true` để lấy `vision_calls`. Mỗi phần tử là một lần gửi thực tế đến Vision, sắp theo `started_at` rồi `call_id`. Lỗi, lần thử lại và lần còn chờ đều có dòng riêng. `worker_attempt` bắt đầu từ 1 và giữ nguyên qua các lần SDK tự gửi lại trong cùng lượt worker. Mảng rỗng khi chưa có bản ghi. Mặc định và trong kết quả liệt kê, trường này được lược bỏ.
+
+```json
+{
+  "call_id": "vc_01JF...",
+  "worker_attempt": 1,
+  "operation": "read",
+  "variant": "original",
+  "model": "claude-sonnet-5-5",
+  "started_at": "2026-12-07T08:30:10.254Z",
+  "status": "ReadTimeout",
+  "input_tokens": null,
+  "output_tokens": null,
+  "duration_ms": 20001
+}
+```
+
 ### 5.3. `GET /v1/extractions` — liệt kê
 
 Scope: `extractions:read`. Query: `status`, `decision`, `label`, `review_status`, `machine_id`, `created_after`, `created_before`, `limit` (≤ 100, mặc định 20), `after` (cursor) **hoặc** `offset` (≥ 0). Gửi cả `after` và `offset` → `400 invalid_param`.
@@ -132,6 +149,10 @@ Response: `Extraction` đã cập nhật (`result.source = "human"`, `review.sta
 | `recorded` | *(Không còn sinh ra từ ADR-018 — nay là `learned` + `forked_from_seed`; review cũ có thể mang giá trị này)* |
 
 `learning` có `template_id`, `template_status`, `template_version` và `reason` khi áp dụng. Với `unlocalized`, lý do là `no_text_lines`, `value_not_read_by_ocr` hoặc `cannot_derive_rule`. Với `ambiguous`, lý do là `awaiting_distinguishing_example`. Khi ảnh đã duyệt trước đó giúp học được quy tắc, `learning.evidence = "prior_reviews"`. Khi có lần đọc mọi dòng và template đích, `learning.vision` có thể là `learned`, `narrowed`, `reset`, `partial` hoặc `unreadable`. [ADR-019](DECISIONS.md)
+
+Một số giá trị khác của `learning.vision` ([ADR-030](DECISIONS.md)):
+- `kept`: review `ambiguous` mâu thuẫn bộ nhớ đã có, nên bộ nhớ được giữ nguyên.
+- `vision_only:learned`, `vision_only:narrowed` hoặc `vision_only:reset`: job không gắn template và OCR không học được rule, nên bộ học tạo hoặc cập nhật template chỉ-Vision. Template này chỉ góp bộ nhớ dòng cho nhánh Vision tổng quát.
 
 `learning.candidates` (chỉ khi `ambiguous`), mỗi trường mơ hồ một danh sách:
 ```json
@@ -210,6 +231,7 @@ Danh sách nhãn đang `active` (key test thấy cả `draft`). Với [ADR-010](
   },
   "quality": { "score": 0.81, "blur": 0.90, "glare": 0.12, "moire": 0.20, "issues": [] },
   "checks": [ { "...Check" } ],
+  "usage": { "used_llm": true, "input_tokens": 300, "output_tokens": 30, "duration_ms": 7021, "usage_status": "complete" },
   "reject_reasons": [],                  // xem bảng mục 8
   "review": { "status": "not_required", "values": null, "reviewer": null, "reviewed_at": null },
   "error": null,                         // { "code", "message" } khi failed; code: job_timeout | image_missing | <tên exception>; cũng có khi job đang queued chờ thử lại
@@ -220,6 +242,8 @@ Danh sách nhãn đang `active` (key test thấy cả `draft`). Với [ADR-010](
 ```
 
 `review.status`: `not_required` | `pending` | `done`.
+
+`usage` có mặt trong object Extraction đầy đủ, bao gồm các phần tử của danh sách. Giá trị là `null` khi job chưa có bản ghi thống kê. `used_llm` có thể là `true`, `false` hoặc `null` (chưa xác định). Hai tổng token tính qua mọi lượt worker. `duration_ms` đo lượt worker vừa kết thúc, có thể là `null` khi chưa có lượt kết thúc. Khi `usage_status=partial`, mỗi chiều token chỉ cộng số đã nhận, để `null` nếu chưa có số nào. Với `legacy_unknown`, token lịch sử chưa được đo, vẫn trả cờ gọi Vision khi có bằng chứng. [Schema SQLite](ARCHITECTURE.md#usage_events)
 
 ### Field
 ```json
@@ -301,6 +325,7 @@ Trang tĩnh nội bộ (`src/specsnap/ui/index.html`, bật/tắt bằng `SPECSN
 |---|---|---|
 | Upload | `POST /v1/extractions` (`file` + `metadata={"filename":..}`), `wait=0` | Tối đa 2 request song song (= `worker_concurrency`); `Idempotency-Key` ngẫu nhiên mỗi lần gửi; `429` → chờ `Retry-After` rồi thử lại. UI **không** gửi `label`/`machine_id`: luồng chỉ-có-ảnh |
 | Danh sách + poll | `GET /v1/extractions?limit=20&offset=..` | Poll **một** request danh sách mỗi 2 giây khi trang hiện tại còn job `queued`/`processing` (không poll từng job → không chạm rate limit 120/phút) |
+| Chi tiết job | `GET /v1/extractions/{id}?include_vision_calls=true` | Mỗi dòng trong danh sách hiện cờ Vision, token vào/ra và thời gian worker. **Chi tiết job** mở được cả khi job lỗi hoặc ảnh đã hết hạn. Chỉ tải lịch sử của job đang mở. Tự cập nhật khi job đang chạy hoặc còn lần gửi chờ phản hồi, có nút tải lại. |
 | Bộ lọc nhãn | `GET /v1/labels` + `label=<nhãn>` / `label=other` | Danh sách nhãn lấy động từ `/v1/labels` |
 | Bộ lọc trạng thái | Cần xác nhận → `review_status=pending` · Đã tự duyệt → `decision=accepted&review_status=not_required` · Đã xác nhận → `review_status=done` · Bị từ chối → `decision=rejected` | |
 | Ảnh | `GET /v1/extractions/{id}/artifacts/original` | Tải qua `fetch` có Bearer → blob URL, lazy theo vùng nhìn thấy |
@@ -326,7 +351,11 @@ Trang tĩnh nội bộ (`src/specsnap/ui/index.html`, bật/tắt bằng `SPECSN
 | `POST /review`: `learning.outcome = linked`; `reason` khi `learned`; bỏ `recorded`/`conflict` (ADR-018) | Gắn mẫu vào template sẵn có thay vì học template trùng; tách template khi seed sai / khớp nhầm |
 | `checks[confidence_shadow]`; `learning.vision` (ADR-019, khi `SPECSNAP_CONFIDENCE_SHADOW=true`) | Chấm tin cậy chạy bóng: ghi "lẽ ra tự duyệt", decision không đổi |
 | `checks[shared_labels]`, `fields.*.reasons` chứa `shared_labels` | Matcher mơ hồ nhưng các template cùng chọn cặp nhãn đã học. Hai giá trị đến từ ô OCR trên ảnh hiện tại và vẫn cần xác nhận. |
+| `checks[vision_position_memory]`, `fields.*.reasons` chứa `vision_position_memory` (ADR-031) | Màn chỉ đọc bằng Vision (vd keno): Vision không trả được số cho trường này nên số được lấy theo vị trí trong cột đã học từ review (vd số thứ 1 của cột MASTER), quy đổi theo cách đã học, `bbox = null`. Chỉ điền trường còn trống, không thay số Vision đã đọc. Luôn cần xác nhận. |
 | `checks[vision_row_memory]`, `fields.*.reasons` chứa `vision_row_memory` hoặc `vision_memory_conflict` (ADR-024) | Ảnh lạ: các dòng Vision đọc được dò trong bộ nhớ dòng của mọi template. Các template cùng cho một giá trị → đề xuất dùng đơn vị/làm tròn đã học, `unit`/`rounding` theo cách quy đổi đó, `bbox = null`. Lệch nhau → giữ đề xuất Vision tổng quát kèm `vision_memory_conflict`. Luôn cần xác nhận. |
+| `fields.*.reasons` chứa `pair_disagree` hoặc `pair_missing` (ADR-025, ADR-029) | Template học cặp ô cho màn hình in cùng một đại lượng ở hai ô (lặp không nhãn, hoặc hai dòng có nhãn / khác đơn vị). Hai ô lệch nhau → giữ ô chính, gắn `pair_disagree`. Một ô không ra số → dùng ô còn lại, gắn `pair_missing`. |
+| `checks[title_anchor]`, `fields.*.reasons` chứa `title_anchor` (ADR-027) | Matcher không chắc loại màn hình, nhưng OCR đọc được tiêu đề của seed đứng đầu nên dùng seed đó. Kết quả vẫn cần xác nhận. |
+| `checks[rivals_agree]`, `fields.*.reasons` chứa `rivals_agree` (ADR-025) | Matcher mơ hồ nhưng mọi template đối thủ trích sạch, cùng IN/OUT. Kết quả dùng template đứng đầu và vẫn cần xác nhận. |
 
 **Điều kiện để thấy luồng thật**: không có `label`, pipeline chỉ chạy thật khi `SPECSNAP_MATCH_SELECT=true` (ADR-015); thiếu cờ này mọi ảnh rơi về pipeline giả (ô IN/OUT trống, người dùng tự nhập). Ảnh lạ chỉ qua Vision LLM khi `SPECSNAP_ALLOW_EXTERNAL_LLM=true` và có `anthropic_api_key` (ADR-013): **ảnh rời khỏi máy chủ**, chỉ bật khi được phép (Q-005). Khuyến nghị tạo key riêng cho UI với `--rate 600`.
 

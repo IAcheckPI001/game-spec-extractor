@@ -168,18 +168,160 @@ Vision chạy trên cả 39 ảnh: tạo đề xuất khi rơi về tổng quát
   - Đúng cả hai 79 → 84 (44%); thêm 6 trường đúng, 0 trường xấu đi; riêng 39 ảnh 22 → 24.
   - Chạy bóng: agree 24, would_accept 15, sai 0.
 - Replay dựng template lại từ đầu nên matcher chọn khác server thật: nhiều ảnh lol khớp seed `lol` ngay. Vì vậy mức tăng trong replay nhỏ hơn.
-- **Chưa kiểm chứng**: chưa upload lại trên server thật; chưa đo chi phí thêm lần đọc mọi dòng khi tắt chạy bóng.
+- Commit 7539e84. Sau đó khởi động lại server eval và upload lại 18 ảnh Vision: đúng cả hai 9/18 (lần đầu 3/18), không gửi review.
+- **Chưa kiểm chứng**: chưa đo chi phí thêm lần đọc mọi dòng khi tắt chạy bóng.
+
+## Phần 3 — Luật cặp ô cho firelink (ADR-025)
+
+### Chẩn đoán
+- Màn Accounting là một cột khoảng 25 ô không nhãn. IN nằm ở ô 8 và ô 10; OUT nằm ở ô 17 và ô 24. Hai ô của mỗi trường luôn bằng nhau, nên `localize` báo `ambiguous` và ADR-022 không tách được. Kết quả: không review firelink nào ngày 07/12 học được.
+- Positional đếm mọi ô số trên ảnh nên bị lệch:
+  - số huy hiệu ở mép phải (`24@821,679`);
+  - `$0.00` bị OCR đọc lệch (`S0.00`, `$O.00`, `吉典S0.00`, `00'05`, `00'0S`, `00.OS`). Các ô này bị xếp loại X/T nên rơi khỏi chuỗi.
+
+### Thay đổi
+- `locators.is_zero_money` và `kind_of`: nhận các dạng `$0.00` đọc lệch là Z.
+- `locators.main_column`, `position_cells`: tùy chọn `column: main` cho positional.
+- `derive_field`: ưu tiên spec cột chính. Đổi `_anchor_for` → `anchor_for`. Thêm `pair_location`.
+- `localize.pair_up`: đúng hai ô không nhãn, cùng giá trị, đơn vị và cách làm tròn → `unique` + `twin`. Service lưu `fields[k].pair`.
+- `run.extract_fields`: đọc cả ô cặp, áp chuẩn hóa của ô chính; gắn `pair_disagree` hoặc `pair_missing`.
+- `run.rivals_agree`: khi matcher mơ hồ, nếu mọi đối thủ trích sạch và ra cùng IN/OUT thì dùng template đứng đầu, kèm `rivals_agree`.
+- `eval/replay.py`: thêm `flags` cho từng ảnh và chỉ số "sai không cờ".
+- Test mới `tests/test_pair_cells.py` (18 test). Lần đầu, 8 test cũ hỏng vì ghép cả hai dòng có nhãn khác nhau chỉ trùng số (`OUT PAID`/`OUT OTHER`). Đã siết luật: chỉ ghép ô không nhãn.
+
+### Kiểm chứng
+- ruff, ruff format, mypy sạch; pytest 175 passed.
+- Replay với `--vision-cache`, so với baseline HEAD 7539e84 (chạy trong worktree tạm):
+
+| DB | Đúng cả hai | Sai có số | Sai không cờ | `ambiguous` | Template học còn dùng |
+|---|---|---|---|---|---|
+| eval 192 ảnh | 84 → **88** | 28 → 27 | 7 → 6 | 66 → 52 | 12 → 18 |
+| dev 163 ảnh | 62 → **69** | 28 → 25 | 5 → 4 | 63 → 47 | 12 → 18 |
+
+- Nhóm firelink (OCR chứa "ccounting"):
+  - eval: đúng cả hai 4/11 → 6/11, trường đúng 12 → 14;
+  - dev: 3/12 → 8/12, trường đúng 12 → 18;
+  - `ambiguous` 4 → 0 (eval), 6 → 0 (dev).
+- photo_5565 và photo_5569 giờ đúng cả hai (trước đây IN = 0 và IN = 28).
+- Xấu đi trên eval (6 ảnh):
+  - 5 ảnh trước đây seed `slot_audit` khớp đúng. photo_5566, photo_5567 và dan-…026214 rơi về Vision vì matcher mơ hồ giữa seed và template cặp mới. dan-…096343 và dan-…027937 khớp template học từ biến thể "Master Accounting" và trả 0; đều có cờ.
+  - 1 ảnh màn khác (dan-…106033) học tách template; OUT = 0, có cờ.
+- `rivals_agree` kích hoạt 2 lần, cả 2 đúng.
+- Thử thêm `column: main` cho seed `slot_audit`: không tăng ảnh đúng, sai có số +1, nên đã hoàn lại.
+- **Chưa kiểm chứng**: chưa chạy trên server thật; DB dev và DB eval chưa có template cặp. Template cũ không tự có `pair`; chỉ review mới tạo ra.
+
+## Phần 4 — Spike: Vision nhận dạng máy / loại màn hình
+
+### Câu hỏi
+Vision có nhận ra ảnh thuộc máy hay game nào, để xác định nhãn và đặc trưng không?
+
+### Cách làm
+- Một prompt riêng hỏi:
+  - tiêu đề và đường dẫn menu;
+  - tên game và hãng, kèm bằng chứng (chữ hoặc logo **trên màn hình**);
+  - hãng đoán theo phong cách giao diện;
+  - bố cục, tiêu đề cột, nhãn dòng (không lấy số);
+  - màu chủ đạo, có phủ lên hình game hay không.
+- Chạy trên 88 ảnh có bộ đệm Vision, mỗi ảnh một lần gọi (`claude-sonnet-5-5`). Trung bình 1721 token vào, 431 token ra.
+- Đáp án nhóm: thư mục game của 39 ảnh mới (`img/<game>/`).
+- Script: `eval/spike/vision_identity_fetch.py` và `eval/spike/vision_identity_analyze.py`.
+
+### Kết quả
+- **Vision không nhận ra tên game.**
+  - 84/88 ảnh không có tên game. Màn kế toán/menu không in tên game.
+  - Có 4 ảnh có tên: `Crocodile Tycoon` (logo, 2 ảnh), `Link Fortunes` (1 ảnh firelink) và `LINK`.
+- **Hãng chỉ đọc được khi in trên màn hình.**
+  - Keno: `Leisure Time Tech` đọc được ở 5/5 ảnh.
+  - `Tycoon`: 1 ảnh.
+  - "Hãng đoán theo phong cách" hầu hết là `low` và tự mâu thuẫn trong cùng nhóm: lol lúc thì Aristocrat, lúc thì Bally Alpha. Không dùng được, và dễ bịa.
+- **Đặc trưng mô tả màn hình thì ổn định trong từng nhóm.** Tiêu đề, nhãn dòng, bố cục và màu nhất quán: firelink luôn là `single_column_unlabeled` + Accounting + xanh lá; lol là `MISC CREDIT METER` + xanh dương/vàng; keno là `TERMINAL AUDIT` + Leisure.
+- **Đoán nhóm game bằng ảnh gần nhất:**
+
+| Phép đo | Dấu vân tay OCR (matcher hiện tại) | Đặc trưng Vision | OCR + Vision |
+|---|---|---|---|
+| Leave-one-out trên 39 ảnh có nhãn | 29/39 | 36/39 | **37/39** |
+| Theo thứ tự upload, chỉ dùng ảnh đến trước (38 ảnh; 10 ảnh là ảnh đầu tiên của nhóm nên không thể đúng) | 23/28 | 27/28 | **28/28** |
+
+  - Hai ca sai còn lại của OCR + Vision là guanyu ↔ monkey_king. Hai thư mục này cùng màn bảng đỏ, nên có thể không phải lỗi loại màn hình.
+- **Ảnh rơi về Vision trong đợt chạy thật:**
+  - Keno: 3/4 ảnh có ảnh gần nhất theo Vision là keno (OCR chỉ 1/4).
+  - Firelink: cả OCR lẫn Vision đều trỏ về nhóm Accounting.
+
+### Kết luận
+- Không nên dùng Vision để "gọi tên máy/game" làm nhãn, vì thông tin đó không có trên màn hình. Chỉ dùng tên hoặc hãng khi bằng chứng là chữ hay logo trên màn hình.
+- Nên dùng **đặc trưng mô tả màn hình** (tiêu đề/menu, nhãn dòng, bố cục, màu) làm tín hiệu thứ hai của matcher, cạnh dấu vân tay OCR. Không dùng nó làm nguồn duy nhất để chọn template.
+- **Chưa đo:**
+  - tác động lên IN/OUT khi đưa tín hiệu này vào `match`. Cần đặc trưng Vision cho cả 192 ảnh replay (hiện mới có 88);
+  - ngưỡng điểm;
+  - chi phí nếu gộp vào prompt đọc mọi dòng.
+- Mẫu nhỏ: 39 ảnh có nhãn, nhiều nhóm chỉ có 1–2 ảnh.
+
+### Đo tiếp: đưa đặc trưng Vision vào chọn template (replay)
+- Lấy đặc trưng cho 104 ảnh replay còn thiếu, nên đã đủ 192/192 ảnh (tổng 192 lần gọi Vision).
+- Cờ thử chỉ có trong `eval/replay.py`: `--vision-identity <thư mục> [--vid accept=0.6 ...]`. Pipeline thật không đổi.
+- Luật thử, áp dụng khi matcher bỏ cuộc (mơ hồ hoặc dưới ngưỡng):
+  - điểm mỗi template = 0.5 × điểm OCR + 0.5 × độ giống đặc trưng Vision lớn nhất so với các ảnh mẫu đã duyệt của template;
+  - chỉ xét template có điểm OCR ≥ 0.5;
+  - nhận khi điểm ≥ `accept` và cách template kế ≥ 0.05;
+  - `clean=1` đòi trích sạch, không có cờ nào.
+- Kết quả trên DB eval, 192 ảnh, với bộ đệm Vision. Baseline là code hiện tại: đúng cả hai 88, trường đúng 217, sai 90, sai không cờ 6.
+
+| Biến thể | Số ảnh được chọn | Đúng cả hai | Trường đúng | Trường sai | Sai không cờ |
+|---|---|---|---|---|---|
+| clean=0, accept=0.5 | 20 | **92** | 221 | 88 | 6 |
+| clean=0, accept=0.6 | 16 | 91 | 219 | 88 | 6 |
+| clean=1, accept=0.6 | 3 | 89 | 218 | 89 | 6 |
+| clean=0, accept=0.7 | 5 | 85 | 212 | 94 | 6 |
+
+- Lợi ích nhỏ và nhạy với ngưỡng: accept=0.7 làm kết quả xấu đi. Ở mọi biến thể, các ca sai mới đều có cờ, không có sai im lặng.
+- **Nút thắt không nằm ở nhận dạng.**
+  - Trong 20 ảnh được chọn (accept=0.5), chỉ 5 ảnh có sẵn một template trích sạch, đúng cả hai ("trần" của replay). Luật thử chọn trúng đúng template đó 4/5 lần.
+  - 65 ảnh còn lại vẫn rơi về Vision; chỉ 3 ảnh trong số đó có template như vậy.
+  - Nghĩa là khi đã nhận đúng loại màn hình, phần lớn template học vẫn không trích đúng: positional dễ vỡ, `structure_mismatch`, OCR hụt số.
+  - Lưu ý: "trần" đòi trích sạch, nên có thể đánh giá thấp. Có 8 ảnh được chọn vẫn đúng cả hai dù mang cờ `structure_mismatch`.
+- **Kết luận:**
+  - Đặc trưng Vision nhận đúng loại màn hình tốt hơn OCR, nhưng chưa đáng đưa vào pipeline lúc này: lợi tối đa khoảng +4 ảnh / 192 và phụ thuộc ngưỡng.
+  - Nên ưu tiên làm template trích đúng (nới chữ ký cấu trúc, gộp template trùng, OCR lại vùng số).
+  - Giữ đặc trưng Vision cho hai việc: gom ảnh lạ theo nhóm và phân định khi đã có template tốt.
+
+## Phần 5 — Nới chữ ký cấu trúc (ADR-026)
+
+- Chẩn đoán (`structure_mismatch` trên template positional tự học): chữ ký là chuỗi kiểu ô chính xác của một ảnh; ảnh sau lệch ±1 ô Z/P, thêm ô 0 ở đầu cột, mất ô tiền đầu (ảnh cắt), hoặc M/N lẫn nhau (mất `$`, ô 0 đọc thành số).
+- Đã thử, đo trên DB eval (baseline ADR-025: đúng cả hai 88, sai không cờ 6, trường học có `structure_mismatch` 46):
+
+| Biến thể | Đúng cả hai | Sai không cờ | `structure_mismatch` |
+|---|---|---|---|
+| Căn chỉnh chuỗi (M,N → V), chắc khi ratio ≥ 0.75 | — | 16 | — |
+| + đòi mốc khác lớp hai phía + rơi về chỉ số tuyệt đối | 86 | 7 | 30 |
+| Hạng trong kiểu ô + đoạn Z/P ±1 | 89 | 6 | 46 |
+| **+ hai đầu cho thêm/bớt Z/P (chọn)** | **89** | **6** | **42** |
+
+- DB dev: đúng cả hai 69 → 70, sai không cờ 4 → 4. Trường học đúng và sạch: eval 30 → 35, dev 26 → 31.
+- Thay đổi ảnh (eval): +dan-1796357096343, +dan-1796373851937 (IN), +dan-1796374027937; −dan-1796373553517 (OUT rỗng, có cờ).
+- `structure_mismatch` còn lại chủ yếu là mất ô tiền đầu cột và M/N lẫn nhau — cố ý vẫn gắn cờ vì làm lệch hạng.
+- Code: `locators.loose_signature`, positional `{kind, rank}`; `derive.derive_field` sinh dạng này. Test: `tests/test_pair_cells.py` (178 test pass, ruff + mypy sạch).
+
+## Phần 6 — Màn TERMINAL AUDIT không học được (ADR-027)
+
+- Báo cáo người dùng: ảnh keno sau khi sửa/xác nhận báo "OCR chưa đủ bằng chứng để học quy tắc", lần sau vẫn sai.
+- Kiểm tra DB: 10 review của màn này (DB dev + eval) đều `unlocalized`, đường `generic`. OCR đọc 0 chữ số (font điểm ảnh), chỉ đọc nhãn và `TERHINAL AUDIT`. Vision đọc đúng mọi số; sai duy nhất là OUT còn phần lẻ (4884.10 so với 4884).
+- Nguyên nhân: matcher xếp `keno` đứng đầu nhưng 0.53–0.68 < 0.7 → Vision tổng quát → không có template để gắn bộ nhớ dòng hay cách làm tròn. `title_anchor` trong profile chưa được dùng.
+- Sửa: `run.title_anchor_rescue` (ADR-027). Test `tests/test_title_anchor.py`, `test_vision_only_seed_learns_rounding_without_ocr_digits`; 183 test pass, ruff + mypy sạch.
+- Pipeline thật, Vision thật, 3 ảnh keno: cả ba `seed:keno` qua tiêu đề; IN 7380/15225/6825 đúng; OUT 4884.10/8168.55/2583.50 (đúng chữ số, `rounding: TBD`).
+- Replay (cùng DB, tắt/bật bằng `--set run.TITLE_RESCUE=0`): eval 192 ảnh đúng cả hai 89 → 94, sai không cờ 6 → 6; dev 207 ảnh 103 → 109, 4 → 4. Lợi chủ yếu từ màn Meters và một ảnh lol. Replay báo keno "none" vì không mô phỏng locator Vision của seed.
+- Lưu ý: một review ghi IN = 7390 cho ảnh mà lần chụp khác đọc 7380 (ext_01M97P76DWAQ44662WF8Q7KTJ1) — nên xem lại.
 
 ## Tài liệu đã cập nhật
 
 - [x] STATUS.md
 - [ ] ROADMAP.md
 - [x] CHANGELOG.md
-- [x] DECISIONS.md (ADR-024)
+- [x] DECISIONS.md (ADR-024 → ADR-027)
 - [ ] OPEN_QUESTIONS.md
 - [x] API.md
 - [x] PIPELINE.md
-- [ ] ARCHITECTURE, LABELS
+- [x] LABELS.md (`column`, `pair`, ô Z đọc lệch)
+- [ ] ARCHITECTURE
 
 ## Việc tiếp theo / bàn giao
 
@@ -187,7 +329,10 @@ Vision chạy trên cả 39 ảnh: tạo đề xuất khi rơi về tổng quát
    - Thử trích theo cả top-2 rồi chọn theo kiểm tra cấu trúc.
    - Đo bằng `eval/replay.py` trên 39 ảnh này: DB eval `data/eval-20261207/specsnap.db` có đủ review.
 2. Vision tổng quát: áp dụng thang đo/làm tròn của nhãn khi các ứng viên matcher cùng nhãn (lol, monster).
-3. firelink: xử lý số trùng trong định vị ngược; tắt hoặc sửa `tpl_01M8ZKD6Q5FBNG9SP051QA3RKK` v3.
+3. firelink: đã có luật cặp ô (ADR-025). Còn lại:
+   - gộp các template trùng màn hình (seed `slot_audit` + template học);
+   - ~~nới chữ ký cấu trúc~~ (ADR-026, xong một phần: còn ảnh mất ô tiền đầu cột và M/N lẫn nhau);
+   - tắt hoặc sửa `tpl_01M8ZKD6Q5FBNG9SP051QA3RKK` v3.
 4. lol: anchor IN chịu lỗi OCR.
 5. Xin khách xác nhận đáp án keno/Meters (phần lẻ) — Q-001, Q-010.
 6. `img/` chứa ảnh khách, **không commit**. Thư mục này **chưa có trong `.gitignore`**: cần thêm vào hoặc chuyển ảnh sang `datasets/`. DB eval nằm trong `data/` (đã bị ignore).

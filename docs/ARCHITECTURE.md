@@ -238,7 +238,28 @@ Khi cần phân biệt ô trùng số, bộ học dùng `image_sha256` và `org_
 | created_at | timestamptz | |
 
 ### `usage_events`
-Một dòng / job hoàn thành: org, key, label, decision, có gọi LLM không, số token LLM, thời gian xử lý → phục vụ thống kê & tính phí.
+Từ migration `0005`, worker mở một dòng duy nhất cho mỗi `job_id` khi bắt đầu xử lý. Dòng này chứa org, key, label, decision, tổng token và `duration_ms` của lượt worker kết thúc gần nhất. Thời gian chờ trong hàng đợi và các lượt trước nằm ngoài số đo này. Tra cứu nội bộ bằng SQLite:
+
+```sql
+SELECT used_llm, input_tokens, output_tokens, llm_tokens, usage_status, duration_ms
+FROM usage_events WHERE job_id = :job_id;
+
+SELECT call_id, worker_attempt, operation, variant, model, started_at, duration_ms,
+       status, input_tokens, output_tokens
+FROM vision_calls WHERE job_id = :job_id ORDER BY started_at, call_id;
+```
+
+| `usage_status` | Ý nghĩa |
+|---|---|
+| `complete` | Đủ số liệu đến thời điểm tra cứu. Job chỉ OCR có `used_llm=false` và 0 token. Khi có lần gửi Vision, `used_llm=true` và `llm_tokens` bằng tổng vào + ra nếu đủ dữ liệu. |
+| `partial` | Ít nhất một lần gửi đang chờ hoặc thiếu usage. Từng cột vào/ra là tổng đã biết, NULL khi chưa có số nào. `llm_tokens` là NULL. Phản hồi về muộn tự cập nhật tổng. |
+| `legacy_unknown` | Dữ liệu trước khi đo. Migration giữ thời gian đã ghi, đặt `used_llm=true` nếu có bằng chứng đã dùng Vision và để NULL khi chưa xác định. Hai cột token vào/ra lịch sử đều NULL. |
+
+### `vision_calls`
+
+Danh sách job trong `/ui` dùng các tổng từ `usage_events`. Khi mở chi tiết, API kiểm tra scope `extractions:read` và tổ chức sở hữu job trước khi trả lịch sử của riêng job đó. [Hợp đồng API](API.md#52-get-v1extractionsid--lấy-kết-quả)
+
+Một dòng cho mỗi lần SDK gửi yêu cầu đọc ảnh hoặc đọc mọi dòng. Retry SDK sinh `call_id` mới trong cùng `worker_attempt`. Retry của worker tăng `worker_attempt`. Trạng thái ban đầu là `pending`, sau đó là mã HTTP (ví dụ `http_200`, `http_503`) hoặc tên lỗi đường truyền (ví dụ `ReadTimeout`). `input_tokens` và `output_tokens` lấy từ đối tượng `usage` trong phản hồi của nhà cung cấp. Thời lượng các lần gửi có thể chồng lấn khi pipeline đọc song song. [ADR-028](DECISIONS.md)
 
 ## 5. Lưu trữ ảnh & thời hạn
 

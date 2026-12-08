@@ -70,13 +70,13 @@ Key chỉ hiện **một lần**, hãy lưu lại. Dùng `--env live` cho môi t
 **5. Chạy dịch vụ**
 
 ```powershell
-.venv\Scripts\python.exe -m uvicorn specsnap.main:app
+.venv\Scripts\python.exe -m uvicorn specsnap.main:app --host 127.0.0.1 --port 8001
 ```
 
 | Địa chỉ | Nội dung |
 |---|---|
-| `http://127.0.0.1:8000/ui` | Giao diện kiểm thử |
-| `http://127.0.0.1:8000/docs` | Swagger |
+| `http://127.0.0.1:8001/ui` | Giao diện kiểm thử |
+| `http://127.0.0.1:8001/docs` | Swagger |
 
 API, worker và janitor chạy cùng một tiến trình theo mặc định.
 
@@ -91,7 +91,7 @@ Mở `/ui`, nhập API key, tải ảnh lên và xem kết quả. Với kết qu
 Gửi ảnh để trích xuất:
 
 ```powershell
-curl.exe http://127.0.0.1:8000/v1/extractions `
+curl.exe http://127.0.0.1:8001/v1/extractions `
   -H "Authorization: Bearer $env:SPECSNAP_API_KEY" `
   -H "Idempotency-Key: upload-001" `
   -F file=@keno_001.jpg `

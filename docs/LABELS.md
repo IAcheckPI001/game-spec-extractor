@@ -40,7 +40,7 @@ display_name: <string>
 description: <string, mô tả màn hình để người onboard hiểu>
 
 screen:
-  title_anchor: [<string>, ...]     # bắt buộc: chữ cố định nhận diện màn hình
+  title_anchor: [<string>, ...]     # bắt buộc: chữ cố định nhận diện màn hình; cứu ca matcher sát ngưỡng (ADR-027)
   dominant_color: <tên màu | null>  # tùy chọn: "blue", "red", ...
   aspect_ratio: <float | null>      # tùy chọn: rộng/cao màn hình
 
@@ -58,7 +58,9 @@ thresholds:
 |---|---|---|
 | `locator` | ✔ | `row_anchor` \| `next_to_label` \| `table_cell` \| `line_order` \| `region` \| `positional` (xem mục 3) |
 | `label` | với `next_to_label` | Tên dòng đầy đủ đã học cho trường này. Bỏ khoảng trắng và khác biệt hoa/thường khi đối chiếu. |
-| `position` | với `positional` | `{after: [kind...], skip: [kind...], index: n}` trên danh sách ô số theo thứ tự đọc; `kind` ∈ `P` (%), `Z` (tiền = 0), `M` (tiền), `N` (số/`N/A`). `after` = dãy kiểu liên tiếp làm mốc; `skip` = kiểu bị bỏ qua sau mốc; `index` tính từ 0. `structure_signature` (**bắt buộc**, ADR-012) = regex khớp toàn bộ chuỗi kiểu của mọi ô số, VD `"N{8}"`; sai → `structure_mismatch` (cần duyệt) |
+| `position` | với `positional` | `{after: [kind...], skip: [kind...], index: n}` trên danh sách ô số theo thứ tự đọc; `kind` ∈ `P` (%), `Z` (tiền = 0), `M` (tiền), `N` (số/`N/A`). `after` = dãy kiểu liên tiếp làm mốc; `skip` = kiểu bị bỏ qua sau mốc; `index` tính từ 0. Template tự học dùng dạng `{kind: K, rank: r}` = ô kiểu K thứ r, kèm chữ ký nới: đoạn Z/P chịu ±1 ô, hai đầu được thêm/bớt ô Z/P, đoạn M/N giữ đúng số lượng ([ADR-026](DECISIONS.md)). `structure_signature` (**bắt buộc**, ADR-012) = regex khớp toàn bộ chuỗi kiểu của mọi ô số, VD `"N{8}"`; sai → `structure_mismatch` (cần duyệt). Ô Z gồm cả `$0.00` bị OCR đọc lệch: `S0.00`, `$O.00`, rác không-ASCII phía trước, đọc ngược `00'05` ([ADR-025](DECISIONS.md)) |
+| `column` | | Với `positional`: `main` → chỉ đếm cột số chính, tức nhóm ô chồng nhau theo chiều ngang đông nhất. Bỏ số lẻ ngoài cột như số huy hiệu ở mép. Template tự học ưu tiên dùng ([ADR-025](DECISIONS.md)) |
+| `pair` | | Ô cặp ([ADR-025](DECISIONS.md), [ADR-029](DECISIONS.md)): vị trí thứ hai hiển thị cùng một đại lượng. Dùng cùng khóa locator, có thể có `unit` riêng (VD ô cent cạnh ô đô), không có `rounding`. Khi trích, hai ô phải khớp (bên còn phần lẻ cắt/làm tròn ra bên kia cũng tính là khớp); lệch thì gắn `pair_disagree`; một ô không ra số thì dùng ô kia kèm `pair_missing`. Bộ học tự điền khi số khớp đúng hai ô, trừ khi cả hai nhãn đều gọi tên trường hoặc một nhãn gọi tên trường kia |
 | `rounding` | ✔ | Thêm giá trị `unknown` cho template tự học (xem dưới) |
 | `row_anchor` | với `row_anchor`, `table_cell` | Danh sách chữ nhãn dòng chấp nhận (biến thể chính tả) |
 | `exclude_rows` | | Nhãn dòng dễ nhầm, phải loại trừ. Dòng bị loại khi khớp cụm loại trừ tốt hơn khớp neo, **hoặc** cùng vượt ngưỡng 0.85 nhưng toàn bộ nhãn dòng giống cụm loại trừ hơn giống neo (VD neo `TOTAL IN`, loại trừ `TOTAL IN COIN` — [ADR-017](DECISIONS.md)). Template tự học tự điền từ các dòng đối thủ |
