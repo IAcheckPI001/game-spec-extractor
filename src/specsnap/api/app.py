@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import text
 
 from specsnap import __version__
+from specsnap.api import responses as docs
 from specsnap.api.errors import install_error_handlers
 from specsnap.api.ratelimit import RateLimiter
 from specsnap.api.routes import admin, extractions, labels
@@ -26,6 +27,19 @@ from specsnap.worker.janitor import Janitor
 from specsnap.worker.runner import Worker
 
 log = logging.getLogger("specsnap")
+
+
+class SpecSnapAPI(FastAPI):
+    def openapi(self) -> dict[str, Any]:
+        if self.openapi_schema is not None:
+            return self.openapi_schema
+        schema = super().openapi()
+        docs.extraction_examples(schema["paths"])
+        # RequestValidationError is returned as HTTP 400 by install_error_handlers.
+        for path in schema["paths"].values():
+            for operation in path.values():
+                operation["responses"].pop("422", None)
+        return schema
 
 
 def load_label_specs() -> dict[str, dict[str, Any]]:
@@ -79,7 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await asyncio.gather(*tasks, return_exceptions=True)
             await engine.dispose()
 
-    app = FastAPI(
+    app = SpecSnapAPI(
         title="SpecSnap",
         version=__version__,
         lifespan=lifespan,
@@ -95,7 +109,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers["X-Request-Id"] = request.headers.get("x-request-id") or uuid.uuid4().hex
         return response
 
-    @app.get("/healthz", tags=["ops"])
+    @app.get(
+        "/healthz",
+        tags=["ops"],
+        response_model=None,
+        responses=docs.success(docs.Health, "Dịch vụ và cơ sở dữ liệu sẵn sàng."),
+    )
     async def healthz(request: Request) -> dict[str, str]:
         async with request.app.state.session_factory() as session:
             await session.execute(text("SELECT 1"))

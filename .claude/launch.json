@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "specsnap",
+      "runtimeExecutable": "E:/projects/SpecSnap/.venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "uvicorn", "specsnap.main:app", "--host", "127.0.0.1", "--port", "8001"],
+      "port": 8001
+    },
+    {
+      "name": "specsnap-eval",
+      "runtimeExecutable": "E:/projects/SpecSnap/.venv/Scripts/python.exe",
+      "runtimeArgs": ["C:/Users/Admin/AppData/Local/Temp/claude/s/403817378655/scratchpad/serve_eval.py", "8077"],
+      "port": 8077
+    }
+  ]
+}

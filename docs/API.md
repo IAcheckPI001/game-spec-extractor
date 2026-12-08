@@ -1,8 +1,10 @@
 # Đặc tả API — v1
 
-> Cập nhật lần cuối: 2026-12-08 · Hướng dẫn khách hàng: [Gửi ảnh, lấy kết quả và xác nhận IN/OUT](TICH_HOP_API.md). Bản hiện tại có API extraction, labels, quản lý key, cấu hình học và giao diện kiểm thử. Trạng thái pipeline ở [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04).
+> Cập nhật lần cuối: 2026-12-08 · Đã đối chiếu Responses của Swagger với API v1. Hướng dẫn khách hàng: [Gửi ảnh, lấy kết quả và xác nhận IN/OUT](TICH_HOP_API.md). Bản hiện tại có API extraction, labels, quản lý key, cấu hình học và giao diện kiểm thử. Trạng thái pipeline ở [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04).
 > Mọi thay đổi endpoint/schema/mã lỗi phải sửa file này **trong cùng commit** với code.
 > Từ [ADR-010](DECISIONS.md): client chỉ cần gửi **ảnh**; hệ thống tự nhận dạng loại màn hình và học từ xác nhận của người dùng (mục 5.5).
+
+Trong `/docs`, mở một thao tác rồi chọn **Responses → Example Value** để xem ví dụ, hoặc **Schema** để xem kiểu và trường bắt buộc của từng mã HTTP. Với upload, `202` trả biên nhận và `200` trả toàn bộ extraction. Khi review thành công, response có thêm `learning`. Khi tải artifact, `200` trả trực tiếp dữ liệu ảnh. Lỗi kiểm tra tham số của API dùng HTTP `400` với các trường `error.type`, `code`, `message` và `param`. Schema máy đọc nằm tại `/v1/openapi.json`.
 
 ## 1. Quy ước chung
 
@@ -39,7 +41,11 @@ Vượt giới hạn → `429 rate_limit_exceeded` + `Retry-After`.
 
 ## 5. Endpoint
 
+Bảng [các trường bắt buộc và tùy chọn của từng POST](TICH_HOP_API.md#tra-nhanh-payload-của-các-api-post) phân biệt body với header và tham số đường dẫn. Schema review mô tả hai lựa chọn xác nhận hoặc sửa bằng `oneOf`.
+
 ### 5.1. `POST /v1/extractions` — tạo job trích xuất
+
+Trong Swagger, **Request body** là form gửi ảnh. **Responses → 202** là biên nhận JSON chứa `id`, `object`, `status`, `label` và `created_at`. Dùng `id` cho bước tra cứu kết quả ở §5.2.
 
 Scope: `extractions:write`
 
@@ -237,7 +243,7 @@ python -m specsnap.cli create-key --name template-operator --env live --scopes a
     "in":  { "...Field" },
     "out": { "...Field" }
   },
-  "quality": { "score": 0.81, "blur": 0.90, "glare": 0.12, "moire": 0.20, "issues": [] },
+  "quality": { "blur": 152.4, "glare": 0.12 }, // {} khi chưa đo chất lượng ảnh
   "checks": [ { "...Check" } ],
   "usage": { "used_llm": true, "input_tokens": 300, "output_tokens": 30, "duration_ms": 7021, "usage_status": "complete" },
   "reject_reasons": [],                  // xem bảng mục 8

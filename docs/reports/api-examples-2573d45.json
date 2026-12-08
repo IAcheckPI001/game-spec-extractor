@@ -1,0 +1,907 @@
+{
+  "commit": "2573d45",
+  "source": "Ví dụ lấy qua HTTP client thử nghiệm của FastAPI và SQLite tạm. Upload và hủy dùng một job. Hai review dùng một job completed riêng với dòng OCR giả lập. Header xác thực và API key đầy đủ đã được che.",
+  "examples": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/healthz",
+        "headers": {}
+      },
+      "status": 200,
+      "response_content_type": "application/json",
+      "response": {
+        "status": "ok",
+        "version": "0.1.0"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/extractions",
+        "headers": {
+          "Idempotency-Key": "demo-upload-01",
+          "Authorization": "Bearer <API_KEY>"
+        },
+        "content_type": "multipart/form-data",
+        "form": {
+          "file": "@demo.png",
+          "machine_id": "M-01",
+          "metadata": "{\"shift\":\"A\"}",
+          "wait": "0"
+        }
+      },
+      "status": 202,
+      "response_content_type": "application/json",
+      "response": {
+        "id": "ext_01M9ABM7RVJZGQ0P62G2M3CXZ2",
+        "object": "extraction",
+        "status": "queued",
+        "label": null,
+        "created_at": "2026-12-08T08:16:53Z"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/extractions/ext_01M9ABM7RVJZGQ0P62G2M3CXZ2",
+        "headers": {
+          "Authorization": "Bearer <API_KEY>"
+        }
+      },
+      "status": 200,
+      "response_content_type": "application/json",
+      "response": {
+        "id": "ext_01M9ABM7RVJZGQ0P62G2M3CXZ2",
+        "object": "extraction",
+        "status": "queued",
+        "decision": null,
+        "label": null,
+        "revision": 1,
+        "screen": {
+          "template_id": null,
+          "template_version": null,
+          "template_status": null,
+          "match_score": null,
+          "confirmation_required": false,
+          "confirmation_reason": null
+        },
+        "machine_id": "M-01",
+        "metadata": {
+          "shift": "A"
+        },
+        "result": null,
+        "fields": {},
+        "quality": {},
+        "checks": [],
+        "usage": null,
+        "reject_reasons": [],
+        "review": {
+          "status": "not_required",
+          "values": null,
+          "reviewer": null,
+          "reviewed_at": null
+        },
+        "error": null,
+        "created_at": "2026-12-08T08:16:53Z",
+        "completed_at": null,
+        "artifacts_expire_at": null
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/extractions/ext_01M9ABM7RVJZGQ0P62G2M3CXZ2/artifacts/original",
+        "headers": {
+          "Authorization": "Bearer <API_KEY>"
+        }
+      },
+      "status": 200,
+      "response_content_type": "image/png",
+      "response": {
+        "bytes": 68,
+        "representation": "binary image"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/extractions/ext_01M9ABM7RVJZGQ0P62G2M3CXZ2/cancel",
+        "headers": {
+          "Authorization": "Bearer <API_KEY>"
+        }
+      },
+      "status": 200,
+      "response_content_type": "application/json",
+      "response": {
+        "id": "ext_01M9ABM7RVJZGQ0P62G2M3CXZ2",
+        "object": "extraction",
+        "status": "canceled",
+        "decision": null,
+        "label": null,
+        "revision": 1,
+        "screen": {
+          "template_id": null,
+          "template_version": null,
+          "template_status": null,
+          "match_score": null,
+          "confirmation_required": false,
+          "confirmation_reason": null
+        },
+        "machine_id": "M-01",
+        "metadata": {
+          "shift": "A"
+        },
+        "result": null,
+        "fields": {},
+        "quality": {},
+        "checks": [],
+        "usage": null,
+        "reject_reasons": [],
+        "review": {
+          "status": "not_required",
+          "values": null,
+          "reviewer": null,
+          "reviewed_at": null
+        },
+        "error": null,
+        "created_at": "2026-12-08T08:16:53Z",
+        "completed_at": "2026-12-08T08:16:53Z",
+        "artifacts_expire_at": "2026-12-11T08:16:53Z"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/extractions/ext_01M9ABM7RVJZGQ0P62G2M3CXZ2/cancel",
+        "headers": {
+          "Authorization": "Bearer <API_KEY>"
+        }
+      },
+      "status": 409,
+      "response_content_type": "application/json",
+      "response": {
+        "error": {
+          "type": "invalid_request_error",
+          "code": "invalid_state",
+          "message": "Chỉ hủy được job đang 'queued' (hiện là 'canceled')",
+          "param": null
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/extractions/ext_01M9ABM7TBF2GMT3VVFXA6SYVQ/review",
+        "headers": {
+          "Authorization": "Bearer <API_KEY>"
+        },
+        "json": {
+          "values": {
+            "in": 6980,
+            "out": 4684
+          },
+          "reviewer": "qa",
+          "note": "verified"
+        }
+      },
+      "status": 200,
+      "response_content_type": "application/json",
+      "response": {
+        "id": "ext_01M9ABM7TBF2GMT3VVFXA6SYVQ",
+        "object": "extraction",
+        "status": "completed",
+        "decision": "needs_review",
+        "label": null,
+        "revision": 2,
+        "screen": {
+          "template_id": "tpl_01M9ABM7VA84Z6Z4NN8FE7TTK0",
+          "template_version": 1,
+          "template_status": "learning",
+          "match_score": null,
+          "confirmation_required": false,
+          "confirmation_reason": null
+        },
+        "machine_id": null,
+        "metadata": {},
+        "result": {
+          "in": 6980,
+          "out": 4684,
+          "source": "human"
+        },
+        "fields": {
+          "in": {
+            "value": 6980,
+            "raw": "6980.00",
+            "unit": "dollar",
+            "confidence": 0.95,
+            "status": "needs_review",
+            "source_row": "CASH IN 6980.00",
+            "bbox": [
+              300,
+              40,
+              380,
+              60
+            ],
+            "rounding": "unknown",
+            "reasons": [
+              "screen_auto_matched",
+              "reprocessed_after_learning",
+              "pipeline_v1_unscored",
+              "screen_not_cropped"
+            ]
+          },
+          "out": {
+            "value": 4684,
+            "raw": "4684.10",
+            "unit": "dollar",
+            "confidence": 0.95,
+            "status": "needs_review",
+            "source_row": "CASHOUT 4684.10",
+            "bbox": [
+              300,
+              80,
+              380,
+              100
+            ],
+            "rounding": "drop_fraction",
+            "reasons": [
+              "screen_auto_matched",
+              "reprocessed_after_learning",
+              "pipeline_v1_unscored",
+              "screen_not_cropped"
+            ]
+          }
+        },
+        "quality": {},
+        "checks": [
+          {
+            "check": "reprocessed",
+            "passed": true,
+            "detail": "revision 2 theo learned:tpl_01M9ABM7VA84Z6Z4NN8FE7TTK0:1; trước đó in=None out=None"
+          }
+        ],
+        "usage": null,
+        "reject_reasons": [],
+        "review": {
+          "status": "done",
+          "values": {
+            "in": 6980,
+            "out": 4684
+          },
+          "reviewer": "qa",
+          "reviewed_at": "2026-12-08T08:16:53Z"
+        },
+        "error": null,
+        "created_at": "2026-12-08T08:16:53Z",
+        "completed_at": null,
+        "artifacts_expire_at": "2026-12-09T08:16:53Z",
+        "learning": {
+          "outcome": "learned",
+          "template_id": "tpl_01M9ABM7VA84Z6Z4NN8FE7TTK0",
+          "template_status": "learning",
+          "template_version": 1,
+          "reprocessed": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/extractions/ext_01M9ABM7TBF2GMT3VVFXA6SYVQ/review",
+        "headers": {
+          "Authorization": "Bearer <API_KEY>"
+        },
+        "json": {
+          "confirmed": true,
+          "reviewer": "qa"
+        }
+      },
+      "status": 200,
+      "response_content_type": "application/json",
+      "response": {
+        "id": "ext_01M9ABM7TBF2GMT3VVFXA6SYVQ",
+        "object": "extraction",
+        "status": "completed",
+        "decision": "needs_review",
+        "label": null,
+        "revision": 2,
+        "screen": {
+          "template_id": "tpl_01M9ABM7VA84Z6Z4NN8FE7TTK0",
+          "template_version": 1,
+          "template_status": "learning",
+          "match_score": null,
+          "confirmation_required": false,
+          "confirmation_reason": null
+        },
+        "machine_id": null,
+        "metadata": {},
+        "result": {
+          "in": 6980,
+          "out": 4684,
+          "source": "human"
+        },
+        "fields": {
+          "in": {
+            "value": 6980,
+            "raw": "6980.00",
+            "unit": "dollar",
+            "confidence": 0.95,
+            "status": "needs_review",
+            "source_row": "CASH IN 6980.00",
+            "bbox": [
+              300,
+              40,
+              380,
+              60
+            ],
+            "rounding": "unknown",
+            "reasons": [
+              "screen_auto_matched",
+              "reprocessed_after_learning",
+              "pipeline_v1_unscored",
+              "screen_not_cropped"
+            ]
+          },
+          "out": {
+            "value": 4684,
+            "raw": "4684.10",
+            "unit": "dollar",
+            "confidence": 0.95,
+            "status": "needs_review",
+            "source_row": "CASHOUT 4684.10",
+            "bbox": [
+              300,
+              80,
+              380,
+              100
+            ],
+            "rounding": "drop_fraction",
+            "reasons": [
+              "screen_auto_matched",
+              "reprocessed_after_learning",
+              "pipeline_v1_unscored",
+              "screen_not_cropped"
+            ]
+          }
+        },
+        "quality": {},
+        "checks": [
+          {
+            "check": "reprocessed",
+            "passed": true,
+            "detail": "revision 2 theo learned:tpl_01M9ABM7VA84Z6Z4NN8FE7TTK0:1; trước đó in=None out=None"
+          }
+        ],
+        "usage": null,
+        "reject_reasons": [],
+        "review": {
+          "status": "done",
+          "values": {
+            "in": 6980,
+            "out": 4684
+          },
+          "reviewer": "qa",
+          "reviewed_at": "2026-12-08T08:16:53Z"
+        },
+        "error": null,
+        "created_at": "2026-12-08T08:16:53Z",
+        "completed_at": null,
+        "artifacts_expire_at": "2026-12-09T08:16:53Z",
+        "learning": {
+          "outcome": "reinforced",
+          "template_id": "tpl_01M9ABM7VA84Z6Z4NN8FE7TTK0",
+          "template_status": "learning"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/extractions/ext_01M9ABM7TBF2GMT3VVFXA6SYVQ?include_vision_calls=true",
+        "headers": {
+          "Authorization": "Bearer <API_KEY>"
+        }
+      },
+      "status": 200,
+      "response_content_type": "application/json",
+      "response": {
+        "id": "ext_01M9ABM7TBF2GMT3VVFXA6SYVQ",
+        "object": "extraction",
+        "status": "completed",
+        "decision": "needs_review",
+        "label": null,
+        "revision": 2,
+        "screen": {
+          "template_id": "tpl_01M9ABM7VA84Z6Z4NN8FE7TTK0",
+          "template_version": 1,
+          "template_status": "learning",
+          "match_score": null,
+          "confirmation_required": false,
+          "confirmation_reason": null
+        },
+        "machine_id": null,
+        "metadata": {},
+        "result": {
+          "in": 6980,
+          "out": 4684,
+          "source": "human"
+        },
+        "fields": {
+          "in": {
+            "value": 6980,
+            "raw": "6980.00",
+            "unit": "dollar",
+            "confidence": 0.95,
+            "status": "needs_review",
+            "source_row": "CASH IN 6980.00",
+            "bbox": [
+              300,
+              40,
+              380,
+              60
+            ],
+            "rounding": "unknown",
+            "reasons": [
+              "screen_auto_matched",
+              "reprocessed_after_learning",
+              "pipeline_v1_unscored",
+              "screen_not_cropped"
+            ]
+          },
+          "out": {
+            "value": 4684,
+            "raw": "4684.10",
+            "unit": "dollar",
+            "confidence": 0.95,
+            "status": "needs_review",
+            "source_row": "CASHOUT 4684.10",
+            "bbox": [
+              300,
+              80,
+              380,
+              100
+            ],
+            "rounding": "drop_fraction",
+            "reasons": [
+              "screen_auto_matched",
+              "reprocessed_after_learning",
+              "pipeline_v1_unscored",
+              "screen_not_cropped"
+            ]
+          }
+        },
+        "quality": {},
+        "checks": [
+          {
+            "check": "reprocessed",
+            "passed": true,
+            "detail": "revision 2 theo learned:tpl_01M9ABM7VA84Z6Z4NN8FE7TTK0:1; trước đó in=None out=None"
+          }
+        ],
+        "usage": null,
+        "reject_reasons": [],
+        "review": {
+          "status": "done",
+          "values": {
+            "in": 6980,
+            "out": 4684
+          },
+          "reviewer": "qa",
+          "reviewed_at": "2026-12-08T08:16:53Z"
+        },
+        "error": null,
+        "created_at": "2026-12-08T08:16:53Z",
+        "completed_at": null,
+        "artifacts_expire_at": "2026-12-09T08:16:53Z",
+        "vision_calls": []
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/extractions?review_status=done&limit=1&offset=0",
+        "headers": {
+          "Authorization": "Bearer <API_KEY>"
+        }
+      },
+      "status": 200,
+      "response_content_type": "application/json",
+      "response": {
+        "object": "list",
+        "data": [
+          {
+            "id": "ext_01M9ABM7TBF2GMT3VVFXA6SYVQ",
+            "object": "extraction",
+            "status": "completed",
+            "decision": "needs_review",
+            "label": null,
+            "revision": 2,
+            "screen": {
+              "template_id": "tpl_01M9ABM7VA84Z6Z4NN8FE7TTK0",
+              "template_version": 1,
+              "template_status": "learning",
+              "match_score": null,
+              "confirmation_required": false,
+              "confirmation_reason": null
+            },
+            "machine_id": null,
+            "metadata": {},
+            "result": {
+              "in": 6980,
+              "out": 4684,
+              "source": "human"
+            },
+            "fields": {
+              "in": {
+                "value": 6980,
+                "raw": "6980.00",
+                "unit": "dollar",
+                "confidence": 0.95,
+                "status": "needs_review",
+                "source_row": "CASH IN 6980.00",
+                "bbox": [
+                  300,
+                  40,
+                  380,
+                  60
+                ],
+                "rounding": "unknown",
+                "reasons": [
+                  "screen_auto_matched",
+                  "reprocessed_after_learning",
+                  "pipeline_v1_unscored",
+                  "screen_not_cropped"
+                ]
+              },
+              "out": {
+                "value": 4684,
+                "raw": "4684.10",
+                "unit": "dollar",
+                "confidence": 0.95,
+                "status": "needs_review",
+                "source_row": "CASHOUT 4684.10",
+                "bbox": [
+                  300,
+                  80,
+                  380,
+                  100
+                ],
+                "rounding": "drop_fraction",
+                "reasons": [
+                  "screen_auto_matched",
+                  "reprocessed_after_learning",
+                  "pipeline_v1_unscored",
+                  "screen_not_cropped"
+                ]
+              }
+            },
+            "quality": {},
+            "checks": [
+              {
+                "check": "reprocessed",
+                "passed": true,
+                "detail": "revision 2 theo learned:tpl_01M9ABM7VA84Z6Z4NN8FE7TTK0:1; trước đó in=None out=None"
+              }
+            ],
+            "usage": null,
+            "reject_reasons": [],
+            "review": {
+              "status": "done",
+              "values": {
+                "in": 6980,
+                "out": 4684
+              },
+              "reviewer": "qa",
+              "reviewed_at": "2026-12-08T08:16:53Z"
+            },
+            "error": null,
+            "created_at": "2026-12-08T08:16:53Z",
+            "completed_at": null,
+            "artifacts_expire_at": "2026-12-09T08:16:53Z"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/labels",
+        "headers": {
+          "Authorization": "Bearer <API_KEY>"
+        }
+      },
+      "status": 200,
+      "response_content_type": "application/json",
+      "response": {
+        "object": "list",
+        "data": [
+          {
+            "object": "label",
+            "label": "keno",
+            "version": 1,
+            "status": "draft",
+            "display_name": "Keno — Terminal Audit",
+            "fields": [
+              "in",
+              "out"
+            ]
+          },
+          {
+            "object": "label",
+            "label": "lol",
+            "version": 1,
+            "status": "draft",
+            "display_name": "LoL — Misc Credit Meter",
+            "fields": [
+              "in",
+              "out"
+            ]
+          },
+          {
+            "object": "label",
+            "label": "meters",
+            "version": 1,
+            "status": "draft",
+            "display_name": "Meters",
+            "fields": [
+              "in",
+              "out"
+            ]
+          },
+          {
+            "object": "label",
+            "label": "red_numeric",
+            "version": 1,
+            "status": "draft",
+            "display_name": "Bảng đỏ (chỉ số, không nhãn)",
+            "fields": [
+              "in",
+              "out"
+            ]
+          },
+          {
+            "object": "label",
+            "label": "red_table",
+            "version": 1,
+            "status": "draft",
+            "display_name": "Bảng đỏ (có chữ nhãn)",
+            "fields": [
+              "in",
+              "out"
+            ]
+          },
+          {
+            "object": "label",
+            "label": "slot_audit",
+            "version": 1,
+            "status": "draft",
+            "display_name": "Slot audit overlay (không nhãn)",
+            "fields": [
+              "in",
+              "out"
+            ]
+          }
+        ],
+        "has_more": false
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/labels/lol",
+        "headers": {
+          "Authorization": "Bearer <API_KEY>"
+        }
+      },
+      "status": 200,
+      "response_content_type": "application/json",
+      "response": {
+        "object": "label",
+        "label": "lol",
+        "version": 1,
+        "status": "draft",
+        "display_name": "LoL — Misc Credit Meter",
+        "fields": [
+          "in",
+          "out"
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/admin/templates",
+        "headers": {
+          "Authorization": "Bearer <API_KEY>"
+        }
+      },
+      "status": 200,
+      "response_content_type": "application/json",
+      "response": {
+        "object": "list",
+        "data": [
+          {
+            "id": "tpl_01M9ABM7VA84Z6Z4NN8FE7TTK0",
+            "object": "screen_template",
+            "name": null,
+            "origin": "learned",
+            "status": "learning",
+            "window": 2,
+            "confirmed_correct": 1,
+            "corrected": 1,
+            "settings": {
+              "n": 5,
+              "k": 5,
+              "rounding_evidence": {
+                "in": [
+                  "none",
+                  "round_half_up",
+                  "truncate"
+                ],
+                "out": [
+                  "round_half_up",
+                  "truncate"
+                ]
+              }
+            },
+            "created_at": "2026-12-08T08:16:53Z"
+          }
+        ],
+        "has_more": false
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/admin/api-keys",
+        "headers": {
+          "Authorization": "Bearer <API_KEY>"
+        },
+        "json": {
+          "name": "demo-client",
+          "env": "live",
+          "scopes": [
+            "extractions:read",
+            "extractions:write",
+            "reviews:write"
+          ],
+          "rate_limit_rpm": 120
+        }
+      },
+      "status": 201,
+      "response_content_type": "application/json",
+      "response": {
+        "id": "key_01M9ABM7WTW0RRC0Y4W8VEKNJS",
+        "object": "api_key",
+        "name": "demo-client",
+        "prefix": "sk-live-0a8D",
+        "env": "live",
+        "scopes": [
+          "extractions:read",
+          "extractions:write",
+          "reviews:write"
+        ],
+        "rate_limit_rpm": 120,
+        "status": "active",
+        "last_used_at": null,
+        "created_at": "2026-12-08T08:16:53Z",
+        "revoked_at": null,
+        "key": "<redacted>"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/admin/api-keys",
+        "headers": {
+          "Authorization": "Bearer <API_KEY>"
+        }
+      },
+      "status": 200,
+      "response_content_type": "application/json",
+      "response": {
+        "object": "list",
+        "data": [
+          {
+            "id": "key_01M9ABM7PW70A95WYCKCPF20R2",
+            "object": "api_key",
+            "name": "t",
+            "prefix": "sk-test-rWSi",
+            "env": "test",
+            "scopes": [
+              "admin",
+              "extractions:read",
+              "extractions:write",
+              "reviews:write"
+            ],
+            "rate_limit_rpm": 1000,
+            "status": "active",
+            "last_used_at": "2026-12-08T08:16:53Z",
+            "created_at": "2026-12-08T08:16:53Z",
+            "revoked_at": null
+          },
+          {
+            "id": "key_01M9ABM7TBF2GMT3VVFXA6SYVR",
+            "object": "api_key",
+            "name": "direct",
+            "prefix": "T3VVFXA6SYVR",
+            "env": "test",
+            "scopes": [],
+            "rate_limit_rpm": 120,
+            "status": "active",
+            "last_used_at": null,
+            "created_at": "2026-12-08T08:16:53Z",
+            "revoked_at": null
+          },
+          {
+            "id": "key_01M9ABM7WTW0RRC0Y4W8VEKNJS",
+            "object": "api_key",
+            "name": "demo-client",
+            "prefix": "sk-live-0a8D",
+            "env": "live",
+            "scopes": [
+              "extractions:read",
+              "extractions:write",
+              "reviews:write"
+            ],
+            "rate_limit_rpm": 120,
+            "status": "active",
+            "last_used_at": null,
+            "created_at": "2026-12-08T08:16:53Z",
+            "revoked_at": null
+          }
+        ],
+        "has_more": false
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/admin/api-keys/key_01M9ABM7WTW0RRC0Y4W8VEKNJS",
+        "headers": {
+          "Authorization": "Bearer <API_KEY>"
+        }
+      },
+      "status": 200,
+      "response_content_type": "application/json",
+      "response": {
+        "id": "key_01M9ABM7WTW0RRC0Y4W8VEKNJS",
+        "object": "api_key",
+        "name": "demo-client",
+        "prefix": "sk-live-0a8D",
+        "env": "live",
+        "scopes": [
+          "extractions:read",
+          "extractions:write",
+          "reviews:write"
+        ],
+        "rate_limit_rpm": 120,
+        "status": "revoked",
+        "last_used_at": null,
+        "created_at": "2026-12-08T08:16:53Z",
+        "revoked_at": "2026-12-08T08:16:53Z"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/extractions",
+        "headers": {}
+      },
+      "status": 401,
+      "response_content_type": "application/json",
+      "response": {
+        "error": {
+          "type": "authentication_error",
+          "code": "invalid_api_key",
+          "message": "Thiếu hoặc sai header Authorization: Bearer <key>",
+          "param": null
+        }
+      }
+    }
+  ]
+}

@@ -39,8 +39,40 @@
 | ADR-030 | Tách học nhận dạng màn hình khỏi học vị trí ô: template chỉ-Vision khi OCR không học được rule | Accepted | 2026-12-07 |
 | ADR-031 | Bộ nhớ vị trí trong cột cho nhánh Vision của template (keno) khi Vision không đọc được nhãn dòng | Accepted | 2026-12-07 |
 | ADR-032 | Cấu hình học khi dịch vụ đang chạy | Accepted | 2026-12-08 |
+| ADR-033 | Dọn kho template có cổng "không tệ đi": gộp học→học, gộp về seed, tắt rule hỏng | Accepted | 2026-12-08 |
 
 ---
+
+## ADR-033 — Dọn kho template có cổng "không tệ đi"
+
+- **Trạng thái**: Accepted · 2026-12-08. Mở rộng công cụ gộp của ADR-018.
+- **Bối cảnh**:
+  - Kiểm kê DB dev ngày 2026-12-08: 39 template học đang hoạt động, 19 template chỉ có 1 mẫu.
+  - Nhiều cặp seed + template học cùng trích đúng một ảnh: `red_table` + Q4N6QX ở 19 ảnh, `meters` + Y2AV2V ở 12 ảnh. Template học tách khỏi seed (ADR-018) vẫn ở lại sau khi lớp đè làm tròn của seed (ADR-020) đã đủ để seed trích đúng.
+  - `consolidate-templates` cũ chỉ gộp template học vào template học, và không kiểm ảnh nào bị ảnh hưởng.
+- **Quyết định**: lệnh `consolidate-templates` (`learning.consolidate.gated_cleanup`) làm ba bước, lặp tới khi không còn thay đổi:
+  1. Gộp template học vào template học (điều kiện như ADR-018).
+  2. **Gộp template học về seed** khi dấu vân tay giống ≥ 0.5 và rule seed (kèm lớp đè) trích đúng mọi mẫu tốt của template học.
+  3. **Tắt template học có rule hỏng**: không còn trích đúng mẫu tốt nào của chính nó. Ghi `settings.retired`.
+- **Cổng "không tệ đi"**:
+  - Mỗi thay đổi được áp thử trong transaction, rồi chấm lại mọi ảnh khác nhau đã review bằng matcher và rule thật.
+  - Có ảnh đang đúng chuyển sang sai hoặc rơi về Vision → hoàn tác riêng thay đổi đó.
+  - Cổng thay cho mọi luật theo nhãn. Ví dụ: gộp NT5VDW về `slot_audit` làm matcher mơ hồ với firelink, cổng tự chặn.
+- **An toàn**:
+  - Mặc định chỉ chạy thử (rollback).
+  - Với `--apply`: sao lưu SQLite vào `data/backups/specsnap-before-consolidate-*.db` trước khi commit.
+  - Template nguồn giữ `settings.merged_into` và `settings.merged_samples`, nên có thể hoàn tác bằng tay.
+- **Hệ quả** (DB dev, áp ngày 2026-12-08, 211 ảnh khác nhau đã review):
+  - Đúng cả hai 148 → **156**; sai 12 → **8**; rơi về Vision 51 → **47**. Không ảnh nào tệ đi.
+  - Template học đang hoạt động 39 → **25**:
+    - 8 phép gộp học→học;
+    - 4 phép gộp về seed: Y2AV2V → `meters`, Q4N6QX → `red_table`, J4REPP → `red_numeric`, 5XGG3H → `lol`;
+    - tắt 2 template: Y4M2PN, XRCXAK.
+  - Cổng chặn các phép gộp về `slot_audit`.
+  - Sao lưu trước khi sửa: `specsnap-before-consolidate-20261208-164351.db`.
+  - Template gộp về seed mất trạng thái `auto` của mình khi seed đang `learning`; hiện chỉ ảnh hưởng chấm chạy bóng.
+  - Chưa giải quyết: 8 ảnh sai còn lại (họ Meters đọc theo cent, tycoon) cần học đơn vị và học âm.
+  - Code: `learning/consolidate.py`, `cli.py`. Test: `tests/test_consolidate_gated.py`.
 
 ## ADR-032 — Cấu hình học khi dịch vụ đang chạy
 

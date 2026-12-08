@@ -2,8 +2,8 @@
 
 python -m specsnap.cli create-key --name web-khach --env live
 python -m specsnap.cli create-key --name root --scopes admin,extractions:read
-python -m specsnap.cli consolidate-templates            # chỉ in kế hoạch gộp template trùng
-python -m specsnap.cli consolidate-templates --apply    # thực hiện (ADR-018)
+python -m specsnap.cli consolidate-templates            # chạy thử dọn kho template (ADR-032)
+python -m specsnap.cli consolidate-templates --apply    # sao lưu DB rồi thực hiện
 python -m specsnap.cli shadow-report                    # bằng chứng chạy bóng (ADR-019)
 python -m specsnap.cli relearn-rounding [--apply]       # học lại cách làm tròn (ADR-020)
 """
@@ -49,23 +49,54 @@ async def _create_key(args: argparse.Namespace) -> None:
         await engine.dispose()
 
 
-async def _consolidate(args: argparse.Namespace) -> None:
-    from specsnap.learning.consolidate import apply_consolidation, plan_consolidation
+def _backup_sqlite(settings: Settings, tag: str) -> str | None:
+    """Sao lưu DB SQLite (kể cả WAL) vào `data/backups/` trước khi sửa. DB khác → None."""
+    import sqlite3
+    from datetime import datetime
 
-    engine = create_engine(Settings())
+    if settings.database_url:
+        return None
+    src = settings.data_dir / "specsnap.db"
+    dest_dir = settings.data_dir / "backups"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"specsnap-before-{tag}-{datetime.now():%Y%m%d-%H%M%S}.db"
+    with sqlite3.connect(src) as a, sqlite3.connect(dest) as b:
+        a.backup(b)
+    return str(dest)
+
+
+async def _consolidate(args: argparse.Namespace) -> None:
+    from specsnap.learning.consolidate import gated_cleanup
+
+    settings = Settings()
+    engine = create_engine(settings)
     sf = create_session_factory(engine)
     try:
         async with sf() as session:
-            plans = await plan_consolidation(session, args.min_sim)
-            for p in plans:
-                print(f"{p.source} → {p.target}  ({p.samples} mẫu, giống {p.similarity:.2f})")
-            print(f"{len(plans)} template có thể gộp.")
-            if args.apply and plans:
-                await apply_consolidation(session, plans)
+            rep = await gated_cleanup(session, args.min_sim)
+
+            def fmt(c: object) -> str:
+                return " ".join(f"{k}={v}" for k, v in sorted(dict(c).items()))  # type: ignore[call-overload]
+
+            print(f"ảnh đã review — trước: {fmt(rep.before)} | sau: {fmt(rep.after)}")
+            for ch in rep.applied:
+                to = ch.target_name and f"seed:{ch.target_name}" or ch.target or "-"
+                sim = f", giống {ch.similarity:.2f}" if ch.similarity is not None else ""
+                print(
+                    f"  {ch.kind:10} {ch.source} → {to}  ({ch.samples} mẫu{sim}; "
+                    f"+{ch.images_fixed} ảnh đúng)"
+                )
+            for ch, broken in rep.rejected:
+                print(f"  BỎ {ch.kind:7} {ch.source} → {ch.target or '-'}: làm hỏng {broken}")
+            print(f"{len(rep.applied)} thay đổi giữ lại, {len(rep.rejected)} bị cổng chặn.")
+            if args.apply and rep.applied:
+                backup = _backup_sqlite(settings, "consolidate")
                 await session.commit()
-                print("Đã gộp (template nguồn chuyển 'disabled', mẫu chuyển sang template đích).")
-            elif plans:
-                print("Chạy thử — chưa sửa gì. Thêm --apply để thực hiện.")
+                print(f"Đã áp dụng. Sao lưu trước khi sửa: {backup or '(không phải SQLite)'}")
+            else:
+                await session.rollback()
+                if rep.applied:
+                    print("Chạy thử — chưa sửa gì. Thêm --apply để thực hiện.")
     finally:
         await engine.dispose()
 
@@ -126,7 +157,8 @@ def main() -> None:
     )
     p.add_argument("--rate", type=int, default=120, help="Giới hạn request/phút")
     c = sub.add_parser(
-        "consolidate-templates", help="Gộp template tự học trùng nhau (mặc định chạy thử)"
+        "consolidate-templates",
+        help="Gộp template trùng (cả về seed), tắt rule hỏng; có cổng không tệ đi (chạy thử)",
     )
     c.add_argument("--apply", action="store_true", help="Thực hiện thay vì chỉ in kế hoạch")
     c.add_argument("--min-sim", type=float, default=0.5, help="Độ giống dấu vân tay tối thiểu")

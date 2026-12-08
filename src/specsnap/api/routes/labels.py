@@ -4,10 +4,11 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
+from specsnap.api import responses as docs
 from specsnap.api.deps import Auth, require_scope
 from specsnap.api.errors import not_found
 
-router = APIRouter(prefix="/v1/labels", tags=["labels"])
+router = APIRouter(prefix="/v1/labels", tags=["labels"], responses=docs.errors(401, 403, 429))
 
 
 def _view(spec: dict[str, Any]) -> dict[str, Any]:
@@ -25,7 +26,11 @@ def _visible(spec: dict[str, Any], auth: Auth) -> bool:
     return auth.env == "test" or spec.get("status") == "active"
 
 
-@router.get("")
+@router.get(
+    "",
+    response_model=None,
+    responses=docs.success(docs.ListResponse[docs.Label], "Danh sách nhãn khả dụng."),
+)
 async def list_labels(
     request: Request, auth: Auth = Depends(require_scope("extractions:read"))
 ) -> dict[str, Any]:
@@ -37,7 +42,9 @@ async def list_labels(
     }
 
 
-@router.get("/{label}")
+@router.get(
+    "/{label}", response_model=None, responses=docs.success(docs.Label, "Thông tin nhãn.", 404)
+)
 async def get_label(
     label: str, request: Request, auth: Auth = Depends(require_scope("extractions:read"))
 ) -> dict[str, Any]:

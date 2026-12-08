@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specsnap.api import responses as docs
 from specsnap.api.deps import Auth, get_session, require_scope
 from specsnap.api.errors import ApiError, invalid_param, not_found
 from specsnap.api.serialize import iso
@@ -17,7 +18,7 @@ from specsnap.db.base import utcnow
 from specsnap.db.models import ApiKey, Organization, ScreenTemplate
 from specsnap.learning.service import KEEP_OUTCOMES
 
-router = APIRouter(prefix="/v1/admin", tags=["admin"])
+router = APIRouter(prefix="/v1/admin", tags=["admin"], responses=docs.errors(401, 403, 429))
 
 
 class CreateKeyBody(BaseModel):
@@ -68,13 +69,22 @@ async def create_key_record(
     return record, full
 
 
-@router.post("/api-keys", status_code=201)
+@router.post(
+    "/api-keys",
+    status_code=201,
+    response_model=None,
+    responses=docs.success(docs.CreatedKey, "API key vừa tạo, kèm khóa đầy đủ.", 400, status=201),
+)
 async def create_api_key(
     body: CreateKeyBody,
     request: Request,
     auth: Auth = Depends(require_scope("admin")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
+    """Tạo API key. Body JSON yêu cầu `name` <font color="red">&#42;</font> (1–200 ký tự).
+
+    Các trường tùy chọn là `env` (mặc định live), `scopes` và `rate_limit_rpm` (mặc định 120).
+    """
     if TEMPLATE_SETTINGS_SCOPE in body.scopes:
         raise ApiError(
             403, "permission_error", "insufficient_scope", "Cấp templates:configure qua CLI"
@@ -83,7 +93,11 @@ async def create_api_key(
     return {**_public(record), "key": full}
 
 
-@router.get("/api-keys")
+@router.get(
+    "/api-keys",
+    response_model=None,
+    responses=docs.success(docs.ListResponse[docs.PublicKey], "Danh sách API key của tổ chức."),
+)
 async def list_api_keys(
     auth: Auth = Depends(require_scope("admin")),
     session: AsyncSession = Depends(get_session),
@@ -100,7 +114,13 @@ async def list_api_keys(
     return {"object": "list", "data": [_public(k) for k in rows], "has_more": False}
 
 
-@router.get("/templates")
+@router.get(
+    "/templates",
+    response_model=None,
+    responses=docs.success(
+        docs.ListResponse[docs.Template], "Danh sách template và số lần xác nhận."
+    ),
+)
 async def list_templates(
     auth: Auth = Depends(require_scope("admin")),
     session: AsyncSession = Depends(get_session),
@@ -139,7 +159,11 @@ class TemplateThreshold(BaseModel):
     n: int = Field(ge=1, le=KEEP_OUTCOMES)
 
 
-@router.put("/templates/{template_id}/settings")
+@router.put(
+    "/templates/{template_id}/settings",
+    response_model=None,
+    responses=docs.success(docs.Threshold, "Ngưỡng k và n đã lưu.", 400, 404),
+)
 async def set_template_threshold(
     template_id: str,
     body: TemplateThreshold,
@@ -166,7 +190,11 @@ class LearningSwitch(BaseModel):
     enabled: bool
 
 
-@router.patch("/learning")
+@router.patch(
+    "/learning",
+    response_model=None,
+    responses=docs.success(docs.LearningSetting, "Trạng thái học đã lưu cho tổ chức.", 400),
+)
 async def set_learning_enabled(
     body: LearningSwitch,
     auth: Auth = Depends(require_scope("admin")),
@@ -187,7 +215,11 @@ async def set_learning_enabled(
     return {"org_id": auth.org_id, "enabled": body.enabled}
 
 
-@router.delete("/api-keys/{key_id}")
+@router.delete(
+    "/api-keys/{key_id}",
+    response_model=None,
+    responses=docs.success(docs.PublicKey, "API key đã thu hồi.", 404),
+)
 async def revoke_api_key(
     key_id: str,
     auth: Auth = Depends(require_scope("admin")),

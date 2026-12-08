@@ -7,11 +7,12 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import Select, case, exists, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specsnap.api import responses as docs
 from specsnap.api.deps import Auth, get_session, require_scope
 from specsnap.api.errors import ApiError, invalid_param, invalid_state, not_found
 from specsnap.api.serialize import serialize_job, serialize_vision_call
@@ -28,7 +29,9 @@ from specsnap.db.models import (
 )
 from specsnap.learning.service import CellError, check_cells, learn_from_review
 
-router = APIRouter(prefix="/v1/extractions", tags=["extractions"])
+router = APIRouter(
+    prefix="/v1/extractions", tags=["extractions"], responses=docs.errors(401, 403, 429)
+)
 
 TERMINAL = ("completed", "failed", "canceled")
 REVIEW_STATUSES = ("pending", "done", "not_required")
@@ -78,7 +81,54 @@ async def _get_owned(session: AsyncSession, auth: Auth, job_id: str) -> Extracti
     return job
 
 
-@router.post("", status_code=202)
+@router.post(
+    "",
+    status_code=202,
+    response_model=None,
+    responses={
+        **docs.errors(413),
+        400: {
+            "model": docs.ErrorResponse,
+            "description": "missing_param, invalid_param, unknown_label hoặc unsupported_image.",
+        },
+        409: {
+            "model": docs.ErrorResponse,
+            "description": "Idempotency-Key đã dùng với nội dung khác (idempotency_conflict).",
+        },
+        202: {
+            "model": docs.ExtractionReceipt,
+            "description": "Đã nhận ảnh. Dùng id để tra cứu kết quả.",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "id": "ext_01M9ABM7RVJZGQ0P62G2M3CXZ2",
+                        "object": "extraction",
+                        "status": "queued",
+                        "label": "lol",
+                        "created_at": "2026-12-08T08:16:53Z",
+                    }
+                }
+            },
+        },
+        200: {
+            "model": docs.Extraction,
+            "description": "Job chi tiết khi đã xử lý kịp hoặc dùng lại Idempotency-Key.",
+        },
+    },
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "required": ["file"],
+                        "properties": {"file": {"type": "string", "format": "binary"}},
+                    }
+                }
+            },
+        }
+    },
+)
 async def create_extraction(
     request: Request,
     response: Response,
@@ -93,6 +143,13 @@ async def create_extraction(
     wait: int = Form(0),
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
 ) -> dict[str, Any]:
+    """Gửi ảnh bằng multipart/form-data.
+
+    **Bắt buộc**: `file` <font color="red">&#42;</font>.
+    **Tùy chọn**: `label`, `machine_id`, `metadata`, `wait`, `webhook_url`.
+    Dịch vụ chỉ lưu webhook_url. Gửi file trực tiếp; image_url chưa được hỗ trợ.
+    Idempotency-Key là header tùy chọn.
+    """
     app = request.app
     settings = app.state.settings
 
@@ -229,7 +286,13 @@ async def _idempotent(
     return await _load(session, existing)
 
 
-@router.get("/{job_id}")
+@router.get(
+    "/{job_id}",
+    response_model=None,
+    responses=docs.success(
+        docs.ExtractionDetail, "Chi tiết extraction. Có thể yêu cầu thêm vision_calls.", 400, 404
+    ),
+)
 async def get_extraction(
     job_id: str,
     include_vision_calls: bool = False,
@@ -248,7 +311,13 @@ async def get_extraction(
     return data
 
 
-@router.get("")
+@router.get(
+    "",
+    response_model=None,
+    responses=docs.success(
+        docs.ExtractionPage, "Danh sách extraction và thông tin phân trang.", 400
+    ),
+)
 async def list_extractions(
     auth: Auth = Depends(require_scope("extractions:read")),
     session: AsyncSession = Depends(get_session),
@@ -318,7 +387,23 @@ async def list_extractions(
     }
 
 
-@router.get("/{job_id}/artifacts/{name}")
+@router.get(
+    "/{job_id}/artifacts/{name}",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "Nội dung nhị phân của ảnh gốc.",
+            "content": {
+                mime: {"schema": {"type": "string", "format": "binary"}}
+                for mime in ("image/jpeg", "image/png", "image/webp", "image/heic")
+            },
+            "headers": {
+                "Cache-Control": {"schema": {"type": "string", "example": "private, max-age=300"}}
+            },
+        },
+        **docs.errors(404, 410),
+    },
+)
 async def get_artifact(
     request: Request,
     job_id: str,
@@ -346,12 +431,17 @@ async def get_artifact(
     )
 
 
-@router.post("/{job_id}/cancel")
+@router.post(
+    "/{job_id}/cancel",
+    response_model=None,
+    responses=docs.success(docs.Extraction, "Extraction đã hủy, status=canceled.", 404, 409),
+)
 async def cancel_extraction(
     job_id: str,
     auth: Auth = Depends(require_scope("extractions:write")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
+    """Hủy job đang queued. Truyền job_id trong URL. Gửi request không kèm body."""
     now = utcnow()
     result = await session.execute(
         update(ExtractionJob)
@@ -371,6 +461,33 @@ async def cancel_extraction(
 
 
 class ReviewBody(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "oneOf": [
+                {
+                    "required": ["confirmed"],
+                    "properties": {"confirmed": {"const": True}, "values": {"type": "null"}},
+                },
+                {
+                    "required": ["values"],
+                    "properties": {
+                        "confirmed": {"type": "null"},
+                        "values": {
+                            "type": "object",
+                            "required": ["in", "out"],
+                            "additionalProperties": False,
+                            "properties": {
+                                "in": {"type": "number", "minimum": 0},
+                                "out": {"type": "number", "minimum": 0},
+                            },
+                        },
+                    },
+                },
+            ],
+            "examples": [{"confirmed": True}, {"values": {"in": 6980, "out": 4689}}],
+        }
+    )
+
     confirmed: bool | None = None
     values: dict[str, float] | None = None
     # ADR-017: ô người dùng chọn khi số khớp nhiều ô — chỉ số dòng trong `text_lines` của job
@@ -379,13 +496,31 @@ class ReviewBody(BaseModel):
     note: str | None = None
 
 
-@router.post("/{job_id}/review")
+@router.post(
+    "/{job_id}/review",
+    response_model=None,
+    responses=docs.success(
+        docs.ReviewedExtraction,
+        "Extraction sau xác nhận hoặc sửa IN/OUT, kèm kết quả học.",
+        400,
+        404,
+        409,
+    ),
+)
 async def review_extraction(
     job_id: str,
     body: ReviewBody,
     auth: Auth = Depends(require_scope("reviews:write")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
+    """Chọn đúng một trong hai payload cho một job completed.
+
+    * Xác nhận cả hai số đã đọc: `confirmed` <font color="red">&#42;</font> bằng `true`.
+    * Sửa số: `values` <font color="red">&#42;</font> gồm `in` <font color="red">&#42;</font>
+      và `out` <font color="red">&#42;</font>. Gửi đủ hai số không âm dù chỉ sửa một trường.
+
+    Cả hai cách đều cho phép bỏ qua `reviewer`, `note` và `cells`.
+    """
     if (body.confirmed is True) == (body.values is not None):
         raise invalid_param("Chỉ gửi đúng một trong 'confirmed: true' hoặc 'values'")
     if body.confirmed is False:

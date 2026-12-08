@@ -173,6 +173,78 @@ Mỗi DB chạy hai lần, bật và tắt `run.POS_MEMORY`. DB dev lúc chạy 
 - Job GAD5Z1 đổi `unlocalized` → `learned+rounding` là do giới hạn của replay khi tắt: bản tắt không gắn `raw` cho số dùng lại. Bản bật khớp server thật (`learned`).
 - Giới hạn: không gọi lại Vision, không có ảnh mới. Keno chỉ có 10 job (7 ảnh khác nhau), 4 job được cứu đến từ 3 ảnh. Góc chụp và ảnh cắt dòng đầu cột vẫn chưa được kiểm.
 
+### Phần 8: kiểm kê ảnh `img/` và template (2026-12-08, DB dev, chỉ đọc)
+
+**Ảnh và template:**
+- `img/` có 39 ảnh khác nhau thuộc 11 nhóm; 30 ảnh đã gửi lên DB dev.
+- DB có 58 template:
+  - 6 seed (3 `auto`, 3 `learning`);
+  - 52 học: 5 `auto`, 34 `learning` (2 trong số đó chỉ-Vision, 0 mẫu), 13 `disabled`.
+  - 19 template học chỉ có 1 mẫu.
+
+**Trùng:** nhiều template cùng trích đúng một ảnh.
+
+| Cặp template | Số ảnh cùng trích đúng |
+|---|---|
+| seed `red_table` + Q4N6QX | 19 |
+| seed `meters` + Y2AV2V | 12 |
+| G8GRQY + 9NHBNG (+ EAM7AW) | 10 |
+| seed `slot_audit` + NT5VDW | 6 |
+
+- Một nhóm ảnh nằm rải ở nhiều template: firelink 3 template; tycoon, casnio, guanyu và lol mỗi nhóm 2.
+- `consolidate-templates` (chạy thử) chỉ đề xuất gộp 7 cặp template học có ít mẫu. Lệnh này không bắt được các cặp seed + template học ở bảng trên.
+
+**Xung đột:** ép mọi template lên từng ảnh đã review thì 58 ảnh có ít nhất một template trích sạch nhưng sai số.
+- Phần lớn là template của màn khác. Matcher chỉ chọn nhầm khi vân tay gần nhau; replay lượt 2 chỉ còn 2 ca sai im lặng.
+- Các ca đáng lo:
+  - Họ màn Meters 19xxx/10356: Y2AV2V và seed `meters` đọc theo cent (1914500 / 1035600). Đây là chỗ thiếu **học đơn vị**.
+  - 0HY3Z0 và D1N1MZ trích lệch ô (0 / 19145).
+  - Tycoon: C7RD34 và FD3AQC trích sai ngay trên ảnh tycoon.
+  - Firelink: HKSREY giữ phần lẻ (8064.61), chỉ lệch cách làm tròn.
+
+### Phần 9: kế hoạch gộp template (mô phỏng trên bản sao DB dev, 2026-12-08)
+
+**Cách đo:** chọn 211 ảnh khác nhau đã review (lấy review cuối). Với mỗi ảnh, chọn template bằng matcher trên kho hiện tại, trích số rồi so với đáp án. Script: `mergesim.py` trong scratchpad.
+
+| Mức | Thay đổi | Đúng cả hai | Sai | Rơi về Vision | Template học hoạt động |
+|---|---|---|---|---|---|
+| L0 | Hiện trạng | 148 | 12 | 51 | 39 |
+| L1 | Gộp học → học (`consolidate-templates` sẵn có, 7 cặp) | 150 | 11 | 50 | 32 |
+| L2a | + gộp học → seed, gồm cả `slot_audit` (7 cặp) | 151 | 8 | 52 | 25 |
+| L2b | + gộp học → seed, **trừ** `slot_audit` (4 cặp: Y2AV2V → meters, Q4N6QX → red_table, J4REPP → red_numeric, 5XGG3H → lol) | 154 | 10 | 47 | 28 |
+| L3 | L2b + tắt template học có rule không còn trích đúng mẫu nào của chính nó (Y4M2PN, XRCXAK) | **155** | **9** | **47** | **26** |
+
+- **L2a làm hỏng 3 ảnh đang đúng.** Gộp NT5VDW, Y4M2PN và P8EMQS vào `slot_audit` khiến các ảnh ZANNP1, YQDG9A, NWSHEC rơi về Vision, vì vân tay cộng thêm làm matcher mơ hồ. Một điều kiện "rule trích đúng mọi mẫu" là chưa đủ; cần thêm điều kiện **không ảnh đã review nào bị tệ đi**.
+- **L3 không làm tệ ảnh nào.** Có 7 ảnh được cải thiện:
+  - 4 ảnh từ Vision sang đúng: DGBT52, HZHH9J, RF3ZTM, 2TB33E.
+  - 3 ảnh từ sai sang đúng: 7KHZJ6, G6KVM5, 0CMPS7.
+- **Kế hoạch cài đặt:**
+  1. Mở rộng `learning/consolidate.py` cho phép template đích là seed. Điều kiện: độ giống ≥ 0.5, rule seed (kèm lớp đè) trích đúng mọi mẫu tốt của template nguồn.
+  2. **Cổng không tệ đi:** thử từng phép gộp trên kho trong bộ nhớ, đo lại mọi ảnh đã review; ảnh nào từ đúng thành sai hoặc rơi về Vision thì bỏ phép gộp đó. Cổng này thay cho việc loại tay `slot_audit`; không có `if` theo nhãn.
+  3. Tắt template học có rule không trích đúng mẫu tốt nào của chính nó, ghi `settings.retired`.
+  4. CLI `consolidate-templates`: chạy thử in bảng trước/sau. Khi `--apply`: sao lưu DB vào `data/backups/` trước, ghi template cũ của từng mẫu vào `settings.merged_from` để có thể hoàn tác.
+  5. Test cho cả ba loại thay đổi và cho cổng không tệ đi.
+- **Chưa giải quyết bằng gộp:** 9 ảnh sai còn lại (họ Meters đọc theo cent, tycoon) cần **học đơn vị** và học âm. Template gộp vào seed mất trạng thái `auto`, vì seed `meters` và `red_numeric` đang ở `learning`; hiện chỉ ảnh hưởng chấm chạy bóng.
+
+### Phần 10: cài và áp dọn kho template (ADR-033, 2026-12-08)
+
+- `learning/consolidate.py`:
+  - `gated_cleanup`: ba bước gộp học→học, gộp về seed, tắt rule hỏng; lặp tới điểm dừng.
+  - Mỗi thay đổi áp thử trong transaction, chấm lại 211 ảnh; làm hỏng ảnh đang đúng thì hoàn tác.
+- CLI `consolidate-templates`: chạy thử mặc định; `--apply` sao lưu rồi commit.
+- Test `tests/test_consolidate_gated.py`: gộp về seed, cổng chặn, tắt rule hỏng, chạy thử không ghi. Pytest 229 passed; ruff, mypy sạch.
+- **Đã áp lên DB dev** (lần chạy đầu 13 thay đổi, lần hai thêm 1 sau khi thêm vòng lặp tới điểm dừng):
+
+  | | Trước | Sau |
+  |---|---|---|
+  | Đúng | 148 | **156** |
+  | Sai | 12 | **8** |
+  | Rơi về Vision | 51 | **47** |
+  | Template học hoạt động | 39 | **25** |
+
+  Chạy thử lại sau khi áp: 0 thay đổi. Sao lưu trước khi sửa: `data/backups/specsnap-before-consolidate-20261208-164351.db`.
+- Lúc áp có một server khác đang chạy ở cổng 8001 (PID 20084), hàng chờ trống. Kho template của server tự nạp lại theo dấu thay đổi.
+
 ## Quyết định / phát hiện
 
 Vòng học có **năm lỗ hổng cấu trúc**. Mỗi lỗ hổng làm một review đúng không sinh ra học:

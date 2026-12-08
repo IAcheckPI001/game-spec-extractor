@@ -1,9 +1,15 @@
 # Trạng thái dự án
 
-> Cập nhật lần cuối: 2026-12-08 bởi codex (chuẩn bị bản cập nhật goscan trên nhánh deploy).
+> Cập nhật lần cuối: 2026-12-08 bởi codex (cấu hình Responses cho Swagger).
 > File này **ghi đè** — luôn phản ánh hiện tại. Lịch sử nằm trong [log/](log/).
 
 ## Giai đoạn hiện tại
+
+Swagger trên máy dev đã mô tả response của 15 thao tác, gồm mã HTTP, JSON và ảnh gốc. [Kiểm chứng](log/2026-12-08-codex-swagger-response-contracts.md)
+
+[Bảng tra payload POST](../TICH_HOP_API.md#tra-nhanh-payload-của-các-api-post) và thay đổi OpenAPI đã được kiểm tra local. [Nhật ký](log/2026-12-08-codex-post-payload-fields.md)
+
+[Ví dụ request/response tại commit 2573d45](../reports/api-examples-2573d45.json) bao phủ 12 thao tác nghiệp vụ và `/healthz`.
 
 [Báo cáo HTML](../reports/kien-truc-luong-trich-xuat.html) gồm ba sơ đồ, thuyết minh và số đo kiểm thử. [PDF ba sơ đồ](../reports/so-do-kien-truc-specsnap.pdf) dùng để trình chiếu.
 
@@ -21,6 +27,8 @@
 
 Hai API cấu hình vòng học đã qua kiểm thử local và chờ phát hành lên goscan. Khi cập nhật, kiểm tra OpenAPI và cấp quyền cấu hình template cho quản trị viên hệ thống qua CLI. [Nhật ký](log/2026-12-08-codex-learning-settings-api.md) · [Tài liệu gửi khách hàng](../TICH_HOP_API.md)
 
+Trước khi bật `accepted` thật theo ADR-019, cần tính đến việc 5 review lặp trên cùng một job cũng đưa template lên `auto`. [Kết quả kiểm tra 5/5](log/2026-12-08-codex-confirmation-threshold.md)
+
 **Kiểm duyệt vòng học (replay hai lượt).** Lượt 2 đưa lại chính các ảnh đã có đáp án, sau khi đã học hết.
 - DB eval: chỉ 120/192 ảnh đúng ở lượt 2. DB dev: 137/218.
 - Nguyên nhân lớn nhất (45/72 ca eval): cùng một đại lượng được in ở 2 ô có nhãn hoặc khác đơn vị, nên review luôn `ambiguous` và không học gì. Cả vân tay lẫn bộ nhớ Vision cũng bị chặn theo.
@@ -37,10 +45,14 @@ Hai API cấu hình vòng học đã qua kiểm thử local và chờ phát hàn
   - Chỉ cột có tên; kết quả luôn `needs_review`.
   - Nhánh Vision của keno giờ tốn +1 lần gọi Vision mỗi ảnh.
   - Chưa kiểm góc chụp; rủi ro còn lại là ảnh cắt mất dòng đầu cột. Cần thử trên server thật với ảnh keno mới.
+- **Dọn kho template đã cài và áp lên DB dev** ([ADR-033](../DECISIONS.md), 2026-12-08, chưa commit):
+  - 211 ảnh đã review: đúng 148 → 156, sai 12 → 8, Vision 51 → 47.
+  - Template học hoạt động 39 → 25.
+  - Sao lưu: `data/backups/specsnap-before-consolidate-20261208-164351.db`.
 - Tiếp theo theo thứ tự:
   1. Chạy server thật với ảnh keno mới (chụp nghiêng, cắt mép, máy keno khác) để kiểm ADR-029..031.
-  2. Học âm + học đơn vị.
-  3. Matcher láng giềng gần + gộp template.
+  2. Học âm + học đơn vị (8 ảnh sai còn lại: họ Meters đọc theo cent, tycoon).
+  3. Matcher láng giềng gần.
   4. Hồi quy chéo.
 
 [Chi tiết](log/2026-12-07-claude-learning-loop-audit.md)

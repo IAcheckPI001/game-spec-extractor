@@ -10,13 +10,29 @@ Ví dụ dùng Bash và cURL. Biến `BASE` là địa chỉ SpecSnap nhìn từ
 
 Các ví dụ cùng dùng một job minh họa. Phản hồi ở bước 2 và 3 trích các trường cần cho tích hợp. Client nên đọc theo tên trường để tương thích khi API bổ sung thông tin.
 
+## Tra nhanh payload của các API POST
+
+Dấu $\color{red}{\ast}$ đánh dấu **trường bắt buộc** trong kiểu thao tác tương ứng. Tên trường trong JSON hay form được gửi nguyên văn, không kèm dấu sao.
+
+| Endpoint và kiểu body | Bắt buộc | Tùy chọn |
+|---|---|---|
+| `POST /v1/extractions` · multipart/form-data | `file` $\color{red}{\ast}$ | `label`, `machine_id`, `metadata`, `wait`, `webhook_url` |
+| `POST /v1/extractions/{job_id}/review` · JSON, xác nhận | `confirmed` $\color{red}{\ast}$ bằng `true` | `reviewer`, `note`, `cells` |
+| Cùng endpoint review · JSON, sửa số | `values` $\color{red}{\ast}$ chứa `in` $\color{red}{\ast}$ và `out` $\color{red}{\ast}$ | `reviewer`, `note`, `cells` |
+| `POST /v1/extractions/{job_id}/cancel` | Không có body | Không có |
+| `POST /v1/admin/api-keys` · JSON | `name` $\color{red}{\ast}$ (1–200 ký tự) | `env` (mặc định `live`), `scopes` (mặc định gửi ảnh, đọc kết quả, review), `rate_limit_rpm` (mặc định 120) |
+
+**Ngoài payload:** cả bốn endpoint yêu cầu header `Authorization: Bearer <API_KEY>`. Review và cancel yêu cầu `job_id` trong URL. Upload chấp nhận header tùy chọn `Idempotency-Key`. `image_url` chưa được hỗ trợ. `webhook_url` được lưu nhưng chưa có callback.
+
+**Hai cách review:** gửi `{"confirmed":true}` khi máy đã đọc đủ hai số; hoặc gửi `{"values":{"in":6980,"out":4689}}` khi sửa hay điền số thiếu. Hai cách loại trừ nhau. Nếu có `cells`, giá trị là object chỉ tới dòng OCR cho `in` hoặc `out`, ví dụ `{"out":7}`.
+
 ## 1. Gửi ảnh
 
 **`POST /v1/extractions`** · `multipart/form-data` · scope `extractions:write`
 
 | Trường form | Giá trị |
 |---|---|
-| `file` | Bắt buộc. Nội dung file JPEG, PNG, WebP hoặc HEIC. Giới hạn mặc định 15 MiB. |
+| `file` $\color{red}{\ast}$ | Bắt buộc. Nội dung file JPEG, PNG, WebP hoặc HEIC. Giới hạn mặc định 15 MiB. |
 | `machine_id` | Tùy chọn. Mã máy trong hệ thống của khách. |
 | `label` | Tùy chọn. Gợi ý loại màn hình nếu đã biết. |
 | `metadata` | Tùy chọn. Chuỗi chứa một JSON object, tối đa 4 KB. |

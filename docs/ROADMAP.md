@@ -30,6 +30,7 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [x] Lưu 12 ảnh kiểm thử (6 loại màn hình: keno ×3, lol ×2, bảng đỏ ×3, Meters, Bill, slot audit ×2) + đáp án vào `datasets/<loại>/` (ghi `status` và `labels_visible` từng ảnh). Mới 5/12 ảnh có đáp án khách đã xác nhận; còn lại `derived`/`proposed`/`ambiguous` (chờ [Q-010](OPEN_QUESTIONS.md)). Cần xin file gốc độ phân giải đầy đủ từ khách
 
 ### Giai đoạn 1 — Khung dịch vụ (tuần 2)
+- [x] Schema Responses của 15 thao tác trong Swagger, gồm mã lỗi và ảnh nhị phân.
 - [x] `pyproject.toml`, ruff, mypy (strict), pytest; `env.example` (đặt tên không dấu chấm đầu vì công cụ agent chặn ghi `.env*`; đổi thành `.env.example` khi tiện)
 - [ ] pre-commit
 - [ ] `docker-compose.yml` + `Dockerfile`: một dịch vụ `specsnap` + volume `data/` (không postgres/redis/minio — [ADR-011](DECISIONS.md)) — **đã viết, chưa chạy thử** (máy dev không có Docker)
@@ -99,7 +100,7 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [ ] Artifacts còn lại (`screen`, `crop_*`) cho UI review
 - [ ] Metrics Prometheus, dashboard, cảnh báo drift theo nhãn
 - [ ] Rà soát bảo mật (SSRF `image_url`, upload, key)
-- [ ] Tài liệu tích hợp cho web khách hàng + ví dụ client
+- [x] [Tài liệu tích hợp cho backend khách hàng](TICH_HOP_API.md) với ví dụ cURL và bảng tra trường bắt buộc của từng POST.
 
 ### Giai đoạn 5 — Pilot & mở rộng (tuần 8+)
 - [ ] Chạy song song với nhập tay của khách, so sánh

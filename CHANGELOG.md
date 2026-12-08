@@ -4,7 +4,11 @@
 
 ## [Unreleased]
 
+- Swagger hiển thị schema phản hồi thành công và lỗi của từng API, gồm biên nhận upload, kết quả review, phân trang và định dạng ảnh gốc.
+
 ### Added
+- `python -m specsnap.cli consolidate-templates` giờ còn gộp template học về seed khi rule seed đã trích đúng mọi mẫu của nó, và tắt template học có rule không còn trích đúng mẫu nào. Mỗi thay đổi chỉ được giữ khi không ảnh đã review nào đang đúng bị hỏng. Mặc định chạy thử; `--apply` sao lưu DB trước khi sửa. [ADR-033](docs/DECISIONS.md)
+- Swagger và hướng dẫn tích hợp đánh dấu trường bắt buộc của API POST. OpenAPI mô tả file upload bắt buộc và hai dạng payload review.
 - Hai API quản trị đặt ngưỡng k/n cho template dùng chung và bật/tắt học từ review theo tổ chức. Review khi tắt vẫn lưu đủ IN/OUT. [Hướng dẫn tích hợp](docs/TICH_HOP_API.md)
 - Màn keno (và mọi màn chỉ đọc bằng Vision của template): khi Vision không trả được IN/OUT vì không đọc được nhãn dòng, số được đề xuất theo vị trí trong cột đã học từ review (vd số thứ 1 / thứ 2 của cột MASTER), quy đổi theo cách làm tròn đã học. Chỉ dùng sau ≥ 2 mẫu có nhãn xác nhận cùng vị trí; đánh dấu `vision_position_memory`; vẫn cần xác nhận. Nhánh này giờ luôn đọc thêm mọi dòng bằng Vision (+1 lần gọi Vision mỗi ảnh). [ADR-031](docs/DECISIONS.md)
 - `/ui` hiển thị cờ gọi Vision, token vào/ra và thời gian xử lý của từng job. Mở **Chi tiết job** để xem các lần gửi, gồm retry, timeout và yêu cầu đang chờ. API trả tổng trong `usage`, hỗ trợ `include_vision_calls=true` khi lấy một job. [API](docs/API.md)
