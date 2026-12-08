@@ -200,10 +200,29 @@ class UsageEvent(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     org_id: Mapped[str] = mapped_column(String(64))
     api_key_id: Mapped[str] = mapped_column(String(64))
-    job_id: Mapped[str] = mapped_column(String(64))
+    job_id: Mapped[str] = mapped_column(String(64), unique=True)
     label: Mapped[str | None] = mapped_column(String(64), nullable=True)
     decision: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    used_llm: Mapped[bool] = mapped_column(default=False)
-    llm_tokens: Mapped[int] = mapped_column(Integer, default=0)
-    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    used_llm: Mapped[bool | None]
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+    llm_tokens: Mapped[int | None]
+    usage_status: Mapped[str] = mapped_column(String(24), server_default="legacy_unknown")
+    duration_ms: Mapped[int | None]
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class VisionCall(Base):
+    __tablename__ = "vision_calls"
+
+    call_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("extraction_jobs.id"), index=True)
+    worker_attempt: Mapped[int]
+    operation: Mapped[str] = mapped_column(String(16))
+    variant: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(128))
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    duration_ms: Mapped[int | None]
+    status: Mapped[str] = mapped_column(String(24))
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]

@@ -63,6 +63,21 @@ select,input[type=text],input[type=password]{height:34px;border:1px solid var(--
 .note{font-size:11px;line-height:1.4;margin-top:2px}
 .note.n-ok{color:var(--ok)}.note.n-warn{color:var(--warn)}.note.n-err{color:var(--bad)}
 .rs{font-size:11px;color:var(--bad);line-height:1.4;margin-bottom:8px}
+.usage-bar{grid-column:1/-1;border-top:1px solid var(--border);padding-top:10px;display:flex;align-items:center;gap:10px 20px;flex-wrap:wrap}
+.usage-metrics{display:flex;align-items:baseline;gap:6px 20px;flex-wrap:wrap;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.usage-metrics b{margin-left:4px;color:var(--text);font-weight:600}
+.usage-bar button{margin-left:auto;height:30px;font-size:12px}
+.usage-note{color:var(--warn);font-size:12px}
+.calls-head{display:flex;align-items:center;gap:12px;margin:12px 0 6px}
+.calls-head h2{font-size:14px;margin:0}
+.calls-head button{margin-left:auto;height:28px;font-size:12px}
+.calls{max-width:100%;overflow-x:auto;color:var(--muted);font-size:12px;margin-bottom:12px}
+.calls table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.calls th,.calls td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+.calls th{font-weight:500;color:var(--muted)}.calls td{color:var(--text)}.calls small{display:block;color:var(--muted)}
+.calls .call-error{color:var(--bad)}.calls .call-wait{color:var(--warn)}
+.lb-close{margin-left:auto}
+.pending-fields{grid-column:2/4;color:var(--muted);font-size:13px;padding-top:20px}
 .lb{border:1px solid var(--accent);border-radius:12px;background:var(--surface);padding:12px;margin:-2px 0 10px}
 .lbt{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;font-size:13px}
 .lbt button{height:30px;padding:0 10px;font-size:13px}
@@ -82,6 +97,7 @@ select,input[type=text],input[type=password]{height:34px;border:1px solid var(--
 footer{margin-top:28px;text-align:center;font-size:12px;color:var(--faint)}
 footer button{border:0;height:auto;padding:0;text-decoration:underline;color:var(--faint)}
 @media (max-width:760px){.hd{display:none}.row{grid-template-columns:1fr 1fr}.thumb,.cap,.act{grid-column:1/-1}.lbf{grid-template-columns:1fr 1fr}.lbf .act{grid-column:1/-1}}
+@media (max-width:760px){.row>div:first-child,.pending-fields{grid-column:1/-1}.usage-metrics{gap:4px 12px}}
 </style>
 </head>
 <body>
@@ -119,9 +135,14 @@ footer button{border:0;height:auto;padding:0;text-decoration:underline;color:var
   </div>
 
   <div id="lbhold" hidden>
-    <div class="lb" id="lb">
+    <section class="lb" id="lb" aria-labelledby="lbname">
       <div class="lbt">
         <span id="lbname" style="font-weight:600;margin-right:6px"></span>
+        <button class="lb-close" id="lbx" aria-label="Đóng chi tiết job">Đóng</button>
+      </div>
+      <div class="calls-head"><h2>Lịch sử gọi Vision</h2><button id="refreshcalls">Tải lại</button></div>
+      <div class="calls" id="calls"></div>
+      <div class="lbt" id="imgtools" hidden>
         <button id="zo" aria-label="Thu nhỏ">−</button>
         <button id="zi" aria-label="Phóng to">+</button>
         <button id="zf">Vừa khung</button>
@@ -129,12 +150,11 @@ footer button{border:0;height:auto;padding:0;text-decoration:underline;color:var
         <button id="zout"><span class="dot" style="background:var(--out)"></span> Phóng ô OUT</button>
         <label style="display:flex;gap:4px;align-items:center;font-size:12px;color:var(--muted)"><input type="checkbox" id="tg" checked> Khung ô</label>
         <span class="zl" id="zl">100%</span>
-        <button id="lbx" aria-label="Đóng">Đóng</button>
       </div>
       <div class="vp" id="vp"><div class="stage" id="st"><img id="lbimg" alt="Ảnh màn hình máy"></div></div>
       <div style="font-size:12px;color:var(--faint);margin-top:6px" id="lbnote"></div>
       <div class="lbf" id="lbf"></div>
-    </div>
+    </section>
   </div>
 </main>
 
@@ -166,6 +186,7 @@ const OUTCOME = {
 const state = { items: [], total: 0, page: 1, label: 'all', status: 'all', labels: [] };
 const drafts = new Map(), editing = new Set(), notes = new Map(), errs = new Map(), imgs = new Map();
 let lbId = null, polling = false, loadSeq = 0;
+let detailSeq = 0, callsPending = false;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const find = id => state.items.find(e => e.id === id);
@@ -188,7 +209,7 @@ async function json(path, opts) {
 }
 
 /* ---------- API key ---------- */
-function showKey(msg) { $('app').hidden = true; $('keycard').hidden = false; $('keyerr').textContent = msg || ''; $('keyin').focus(); }
+function showKey(msg) { closeLb(); $('app').hidden = true; $('keycard').hidden = false; $('keyerr').textContent = msg || ''; $('keyin').focus(); }
 $('keysave').onclick = async () => {
   const v = $('keyin').value.trim();
   if (!v) { $('keyerr').textContent = 'Nhập API key.'; return; }
@@ -213,6 +234,24 @@ const isLocked = e => e.status === 'completed' && isApproved(e) && !editing.has(
 const isVision = e => ['in', 'out'].some(f => (fv(e, f)?.reasons || []).includes('vision_proposed')) || (e.checks || []).some(c => c.check === 'vision_reads');
 const labelName = e => { if (!e.label) return 'Chưa nhận dạng'; const l = state.labels.find(x => x.label === e.label); return l ? l.display_name : e.label; };
 const isPending = e => e.status === 'queued' || e.status === 'processing';
+const number = new Intl.NumberFormat('vi-VN', {maximumFractionDigits: 3});
+const tokens = n => n == null ? '—' : number.format(n);
+const duration = ms => ms == null ? '—' : ms < 1000 ? number.format(ms) + ' ms' : number.format(ms / 1000) + ' s';
+function usageHtml(e) {
+  const u = e.usage;
+  const called = u?.used_llm === true ? 'Có' : u?.used_llm === false ? (isPending(e) ? 'Chưa gọi' : 'Không') : 'Chưa rõ';
+  const note = u?.usage_status === 'partial' ? 'Token chưa đủ' : u?.usage_status === 'legacy_unknown' ? 'Token lịch sử chưa được đo' : '';
+  return '<span>Vision <b>' + called + '</b></span><span>Token vào <b>' + tokens(u?.input_tokens) +
+    '</b></span><span>Token ra <b>' + tokens(u?.output_tokens) + '</b></span>' +
+    '<span title="Thời gian của lượt worker kết thúc gần nhất">Xử lý <b>' + duration(u?.duration_ms) + '</b></span>' +
+    (note ? '<span class="usage-note">' + note + '</span>' : '');
+}
+
+function updateUsage(e, usage) {
+  e.usage = usage;
+  const el = document.querySelector(`[data-rowid="${e.id}"] .usage-metrics`);
+  if (el) el.innerHTML = usageHtml(e);
+}
 
 function fieldCls(e, f) {
   if (errs.get(e.id)?.[f]) return 'bad';
@@ -253,13 +292,14 @@ function actHtml(e) {
     (editing.has(e.id) ? `<button data-cancel="${e.id}">Hủy</button>` : '') + note;
 }
 function rowHtml(e) {
-  const done = e.status === 'completed', vis = done && isVision(e);
-  const cap = `<div class="cap"><span class="n" title="${esc(e.metadata?.filename || e.id)}">${esc(e.metadata?.filename || e.id)}</span><span class="tag">${esc(labelName(e))}</span>${vis ? '<span class="tag v">Vision LLM</span>' : ''}</div>`;
+  const done = e.status === 'completed';
+  const cap = `<div class="cap"><span class="n" title="${esc(e.metadata?.filename || e.id)}">${esc(e.metadata?.filename || e.id)}</span><span class="tag">${esc(labelName(e))}</span>${done && isVision(e) ? '<span class="tag v">Đọc số bằng Vision</span>' : ''}</div>`;
   const thumb = `<div class="thumb" data-open="${e.id}"><div class="ph">Đang tải ảnh…</div><img alt="${esc(e.metadata?.filename || e.id)}" hidden><span class="zi">Phóng to</span></div>`;
   const body = done
     ? `${fieldHtml(e, 'in')}${fieldHtml(e, 'out')}`
-    : `<div style="grid-column:2/4;color:var(--faint);font-size:13px;padding-top:20px">${e.status === 'failed' ? 'Không có số liệu.' : 'Số liệu sẽ hiện ở đây khi trích xuất xong.'}</div>`;
-  return `<div class="row" data-rowid="${e.id}"><div>${thumb}${cap}</div>${body}<div class="act" data-for="${e.id}">${actHtml(e)}</div></div>`;
+    : `<div class="pending-fields">${isPending(e) ? 'Số liệu sẽ hiện ở đây khi trích xuất xong.' : 'Không có số liệu.'}</div>`;
+  const summary = `<div class="usage-bar"><div class="usage-metrics">${usageHtml(e)}</div><button data-open="${e.id}" aria-controls="lb" aria-expanded="${e.id === lbId}">Chi tiết job</button></div>`;
+  return `<div class="row" data-rowid="${e.id}"><div>${thumb}${cap}</div>${body}<div class="act" data-for="${e.id}">${actHtml(e)}</div>${summary}</div>`;
 }
 
 /* ---------- Ảnh gốc (tải qua API có Bearer, không dùng <img src> trực tiếp) ---------- */
@@ -337,7 +377,7 @@ function render() {
   h += `<button data-p="${p + 1}" aria-label="Trang sau"${p >= pages ? ' disabled' : ''}>›</button>`;
   $('pager').innerHTML = state.total ? h : '';
   $('pinfo').textContent = state.total ? `Hiển thị ${(p - 1) * PER + 1}–${(p - 1) * PER + state.items.length} trên ${state.total} · ${PER} dòng mỗi trang` : '';
-  if (lbId) { const row = document.querySelector(`[data-rowid="${lbId}"]`); if (row && find(lbId)?.status === 'completed') { row.after($('lb')); renderLbForm(); } else lbId = null; }
+  if (lbId) { const row = document.querySelector(`[data-rowid="${lbId}"]`); if (row) { row.after($('lb')); renderLbForm(); } else closeLb(); }
 }
 function listQuery() {
   const q = new URLSearchParams({ limit: PER, offset: (state.page - 1) * PER });
@@ -370,18 +410,28 @@ $('pager').addEventListener('click', ev => {
   state.page = +b.dataset.p; loadList(); $('tbl').scrollIntoView({ block: 'start' });
 });
 
-/* ---------- Poll: một request danh sách mỗi nhịp, chỉ cập nhật dòng đang chờ ---------- */
+/* ---------- Poll jobs on this page and the one expanded call history ---------- */
 async function tick() {
-  if (polling || document.hidden || $('app').hidden || !state.items.some(isPending)) return;
+  const activeJobs = state.items.some(isPending);
+  const detail = lbId && (isPending(find(lbId) || {}) || callsPending) ? lbId : null;
+  if (polling || document.hidden || $('app').hidden || (!activeJobs && !detail)) return;
   polling = true;
   try {
-    const body = await json(listQuery());
-    for (const fresh of body.data) {
-      const i = state.items.findIndex(e => e.id === fresh.id);
-      if (i >= 0 && isPending(state.items[i]) && (fresh.status !== state.items[i].status)) { state.items[i] = fresh; renderRow(fresh.id); }
+    if (activeJobs) {
+      const seq = loadSeq, body = await json(listQuery());
+      if (seq !== loadSeq) return;
+      for (const fresh of body.data) {
+        const i = state.items.findIndex(e => e.id === fresh.id);
+        if (i < 0 || !isPending(state.items[i])) continue;
+        if (fresh.status !== state.items[i].status) {
+          state.items[i] = fresh; renderRow(fresh.id);
+          if (lbId === fresh.id) showLbImage(fresh.id);
+        } else updateUsage(state.items[i], fresh.usage);
+      }
     }
+    if (detail && lbId === detail && !$('refreshcalls').disabled) await refreshCalls(detail);
   } catch (_) { /* nhịp sau thử lại; 401 đã hiện form key */ }
-  polling = false;
+  finally { polling = false; }
 }
 setInterval(tick, 2000);
 
@@ -464,18 +514,87 @@ $('zo').onclick = () => zoomAt(vp.clientWidth / 2, vp.clientHeight / 2, 1 / 1.4,
 $('zf').onclick = () => fit(true);
 $('zin').onclick = () => zoomBox(curBoxes.in, true);
 $('zout').onclick = () => zoomBox(curBoxes.out, true);
-$('lbx').onclick = () => { lbId = null; $('lbhold').appendChild($('lb')); };
+function closeLb() {
+  const opener = document.querySelector(`button[data-open="${lbId}"]`);
+  if (opener) opener.setAttribute('aria-expanded', 'false');
+  lbId = null; ++detailSeq; callsPending = false;
+  $('lbhold').appendChild($('lb'));
+  return opener;
+}
+$('lbx').onclick = () => closeLb()?.focus();
 $('tg').onchange = ev => st.querySelectorAll('.bb').forEach(n => { n.style.display = ev.target.checked ? '' : 'none'; });
 function renderLbForm() {
   const e = find(lbId); if (!e) return;
   $('lbf').innerHTML = e.status === 'completed' ? `${fieldHtml(e, 'in')}${fieldHtml(e, 'out')}<div class="act" data-for="${e.id}">${actHtml(e)}</div>` : '';
 }
-async function openLb(id) {
-  const e = find(id); if (!e || e.status !== 'completed') return;
-  const info = await loadImage(id);
-  if (info.err) { notes.set(id, { k: 'err', t: info.err }); syncCopies(id); return; }
+function callStatus(status) {
+  if (status === 'pending') return '<span class="call-wait">Chờ phản hồi</span>';
+  if (/timeout/i.test(status) || ['http_408', 'http_504'].includes(status))
+    return '<span class="call-error">Hết thời gian</span><small>' + esc(status) + '</small>';
+  const http = /^http_(\d{3})$/.exec(status);
+  if (http && http[1][0] === '2') return 'HTTP ' + http[1];
+  return '<span class="call-error">' + (http ? 'HTTP ' + http[1] : esc(status)) + '</span>';
+}
+function callsHtml(job) {
+  const calls = job.vision_calls;
+  if (!Array.isArray(calls)) return 'Máy chủ chưa cung cấp lịch sử gọi Vision.';
+  if (!calls.length) {
+    if (job.usage?.usage_status === 'legacy_unknown') return 'Job lịch sử chưa ghi chi tiết từng lần gọi.';
+    if (!job.usage && !isPending(job)) return 'Chưa có dữ liệu về các lần gọi của job này.';
+    return 'Chưa ghi nhận lần gọi Vision nào.';
+  }
+  const sends = new Map();
+  const rows = calls.map(c => {
+    const key = JSON.stringify([c.worker_attempt, c.operation, c.variant]);
+    const n = (sends.get(key) || 0) + 1; sends.set(key, n);
+    const op = c.operation === 'read_rows' ? 'Đọc mọi dòng' : c.operation === 'read' ? 'Đọc IN/OUT' : esc(c.operation);
+    const variant = c.variant === 'original' ? 'Ảnh gốc' : c.variant === 'enhanced' ? 'Tăng tương phản' : esc(c.variant);
+    const when = new Date(c.started_at);
+    return `<tr><td>${esc(c.worker_attempt)}${c.worker_attempt > 1 ? '<small>Thử lại</small>' : ''}</td>` +
+      `<td>${op} · ${variant}<small>Lần gửi ${n}</small></td><td>${esc(c.model)}</td>` +
+      `<td><time datetime="${esc(c.started_at)}" title="${esc(c.started_at)}">${when.toLocaleTimeString('vi-VN')}<small>${when.toLocaleDateString('vi-VN')}</small></time></td>` +
+      `<td>${callStatus(c.status)}</td><td>${tokens(c.input_tokens)}</td><td>${tokens(c.output_tokens)}</td><td>${duration(c.duration_ms)}</td></tr>`;
+  });
+  return '<table aria-label="Từng lần gọi Vision"><thead><tr><th>Lượt worker</th><th>Yêu cầu</th><th>Model</th><th>Bắt đầu</th><th>Kết quả</th><th>Token vào</th><th>Token ra</th><th>Thời gian</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>';
+}
+async function refreshCalls(id) {
+  const seq = ++detailSeq;
+  $('refreshcalls').disabled = true;
+  try {
+    const job = await json('/v1/extractions/' + encodeURIComponent(id) + '?include_vision_calls=true');
+    if (seq !== detailSeq || lbId !== id) return;
+    $('calls').innerHTML = callsHtml(job);
+    callsPending = job.vision_calls?.some(c => c.status === 'pending') || false;
+    const item = find(id);
+    if (item) updateUsage(item, job.usage);
+  } catch (err) {
+    if (seq === detailSeq && err.status !== 401) $('calls').textContent = 'Không tải được lịch sử: ' + err.message;
+  } finally {
+    if (seq === detailSeq) $('refreshcalls').disabled = false;
+  }
+}
+$('refreshcalls').onclick = () => { if (lbId) refreshCalls(lbId); };
+function openLb(id) {
+  const e = find(id), row = document.querySelector(`[data-rowid="${id}"]`);
+  if (!e || !row) return;
+  closeLb();
   lbId = id;
+  row.querySelector('button[data-open]').setAttribute('aria-expanded', 'true');
   $('lbname').textContent = e.metadata?.filename || e.id;
+  $('calls').textContent = 'Đang tải lịch sử…';
+  $('lbnote').textContent = '';
+  vp.hidden = $('imgtools').hidden = true;
+  row.after($('lb')); renderLbForm();
+  refreshCalls(id); showLbImage(id);
+  $('lbx').focus({ preventScroll: true });
+  $('lb').scrollIntoView({ block: 'nearest' });
+}
+async function showLbImage(id) {
+  const info = await loadImage(id);
+  const e = find(id);
+  if (lbId !== id || !e) return;
+  if (info.err) { $('lbnote').textContent = info.err; return; }
+  vp.hidden = $('imgtools').hidden = false;
   limg.src = info.url; st.dataset.ar = info.h / info.w;
   st.querySelectorAll('.bb').forEach(n => n.remove());
   curBoxes = boxesOf(e, info);
@@ -486,10 +605,7 @@ async function openLb(id) {
   $('lbnote').textContent = (curBoxes.in || curBoxes.out)
     ? 'Cuộn chuột để zoom tại con trỏ, kéo để di chuyển, nhấp đúp để phóng thêm.'
     : (isVision(e) ? 'Số do Vision LLM đọc nên không có khung ô: hãy zoom bằng tay để đối chiếu rồi nhập số. ' : 'Pipeline không định vị được ô nào trên ảnh này. ') + 'Cuộn chuột để zoom, kéo để di chuyển.';
-  const row = document.querySelector(`[data-rowid="${id}"]`);
-  if (!row) return;
-  row.after($('lb')); renderLbForm(); fit(false);
-  $('lb').scrollIntoView({ block: 'nearest' });
+  fit(false);
 }
 
 /* ---------- Upload ---------- */

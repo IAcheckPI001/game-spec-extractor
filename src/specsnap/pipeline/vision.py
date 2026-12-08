@@ -10,12 +10,14 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from copy import copy
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
 import cv2
 import numpy as np
 
+from specsnap.db.usage import VisionUsage
 from specsnap.pipeline.normalize import normalize
 from specsnap.pipeline.vision_rows import ROWS_PROMPT, ROWS_SYSTEM, VisionRows
 
@@ -92,12 +94,30 @@ class AnthropicVisionReader:
     def __init__(self, api_key: str, model: str, *, timeout_s: float = 30.0) -> None:
         import anthropic
 
-        self._client = anthropic.Anthropic(api_key=api_key, timeout=timeout_s, max_retries=1)
+        from specsnap.pipeline.vision_http import MeteredHttpClient
+
+        self._client = anthropic.Anthropic(
+            api_key=api_key, timeout=timeout_s, max_retries=1, http_client=MeteredHttpClient()
+        )
         self._model = model
+        self._usage: VisionUsage | None = None
+
+    def with_usage(self, usage: VisionUsage) -> "AnthropicVisionReader":
+        bound = copy(self)
+        bound._usage = usage
+        return bound
 
     def _ask(
-        self, image: bytes, system: str, instructions: str, variant: str, max_tokens: int
+        self,
+        image: bytes,
+        system: str,
+        instructions: str,
+        variant: str,
+        max_tokens: int,
+        operation: str,
     ) -> dict[str, Any]:
+        from specsnap.pipeline.vision_http import VisionRequest, current_request
+
         data, media = prepare_image(image, variant)
         content: list[dict[str, Any]] = [
             {
@@ -110,12 +130,17 @@ class AnthropicVisionReader:
             },
             {"type": "text", "text": instructions},
         ]
-        resp = self._client.messages.create(
-            model=self._model,
-            max_tokens=max_tokens,
-            system=system,
-            messages=cast(Any, [{"role": "user", "content": content}]),
-        )
+        ctx = VisionRequest(self._usage, operation, variant, self._model) if self._usage else None
+        token = current_request.set(ctx)
+        try:
+            resp = self._client.messages.create(
+                model=self._model,
+                max_tokens=max_tokens,
+                system=system,
+                messages=cast(Any, [{"role": "user", "content": content}]),
+            )
+        finally:
+            current_request.reset(token)
         text = "".join(getattr(b, "text", "") for b in resp.content)
         if not text.strip():
             raise ValueError(f"phản hồi rỗng (stop_reason={resp.stop_reason})")
@@ -123,7 +148,7 @@ class AnthropicVisionReader:
 
     def read(self, image: bytes, instructions: str, *, variant: str = "original") -> VisionReading:
         # 300 token từng làm phản hồi rỗng (stop_reason=max_tokens) với bill/keno
-        obj = self._ask(image, SYSTEM, instructions, variant, 2000)
+        obj = self._ask(image, SYSTEM, instructions, variant, 2000, "read")
         return VisionReading(
             _as_raw(obj.get("in_raw")),
             _as_raw(obj.get("out_raw")),
@@ -133,7 +158,9 @@ class AnthropicVisionReader:
 
     def read_rows(self, image: bytes) -> VisionRows:
         """Mọi số trên màn hình kèm tên dòng/cột + đoán thẳng IN/OUT (ADR-019, chạy bóng)."""
-        return VisionRows.from_json(self._ask(image, ROWS_SYSTEM, ROWS_PROMPT, "original", 4000))
+        return VisionRows.from_json(
+            self._ask(image, ROWS_SYSTEM, ROWS_PROMPT, "original", 4000, "read_rows")
+        )
 
 
 # ---------- Lớp B: kiểm chứng cục bộ ----------

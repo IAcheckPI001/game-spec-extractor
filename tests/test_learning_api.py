@@ -58,6 +58,27 @@ async def review(env: Env, key: str, job_id: str, body: dict[str, Any]) -> dict[
     return out
 
 
+async def test_vision_only_seed_learns_rounding_without_ocr_digits(env: Env) -> None:
+    """Keno: OCR không đọc ra số (font điểm ảnh), Vision đề xuất 4884.10; người dùng sửa
+    4884 → học cách làm tròn cho seed (ADR-020), không cần OCR định vị ô (ADR-027)."""
+    org = await env.make_org()
+    key = await env.make_key(org_id=org)
+    labels_only = [tl("TERHINAL AUDIT", 0, 0, 200), tl("CASH", 0, 40), tl("LASTCLR", 0, 80)]
+    job = await completed_job(env, org, labels_only, "seed:keno")
+    async with env.sf() as s:
+        res = await s.get(ExtractionResult, job)
+        assert res is not None
+        res.fields = {
+            "in": {"value": 7380, "raw": "7380.00", "rounding": "TBD"},
+            "out": {"value": "4884.10", "raw": "4884.10", "rounding": "TBD"},
+        }
+        await s.commit()
+    body = await review(env, key, job, {"values": {"in": 7380, "out": 4884}})
+    learning = body["learning"]
+    assert learning["outcome"] == "learned", learning
+    assert "out=" in (learning.get("reason") or ""), learning
+
+
 async def test_unknown_screen_learns_template_then_reinforces_to_auto(env: Env) -> None:
     org = await env.make_org()
     key = await env.make_key(org_id=org)

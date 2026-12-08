@@ -10,7 +10,8 @@ import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
-from decimal import Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
+from difflib import SequenceMatcher
 from functools import cache
 from importlib import resources
 from typing import Any
@@ -28,11 +29,11 @@ from specsnap.pipeline.learned import (
     lines_to_json,
     shared_label_profile,
 )
-from specsnap.pipeline.locators import REGISTRY
-from specsnap.pipeline.match import DEFAULT_ACCEPT, DEFAULT_MARGIN, match
+from specsnap.pipeline.locators import ANCHOR_MIN, REGISTRY
+from specsnap.pipeline.match import DEFAULT_ACCEPT, DEFAULT_MARGIN, MatchResult, match
 from specsnap.pipeline.normalize import normalize
 from specsnap.pipeline.stub import PipelineOutput
-from specsnap.pipeline.textlines import TextLine, main_cluster
+from specsnap.pipeline.textlines import TextLine, compact, main_cluster
 from specsnap.pipeline.vision import VisionReader, VisionReading, verify_reads
 from specsnap.pipeline.vision_rows import (
     COMBOS,
@@ -40,6 +41,7 @@ from specsnap.pipeline.vision_rows import (
     apply_combo,
     ocr_has,
     predict_any,
+    predict_position,
     score_shadow,
     shadow_check,
 )
@@ -93,30 +95,71 @@ def extract_fields(lines: list[TextLine], profile: dict[str, Any]) -> dict[str, 
     out: dict[str, dict[str, Any]] = {}
     for name in ("in", "out"):
         spec = profile["fields"][name]
-        loc = REGISTRY[spec["locator"]](lines, spec)
-        fld = stub._empty_field()
-        fld["reasons"] = list(loc.reasons)
-        if loc.line is None:
-            fld["status"] = "unreadable"
-            out[name] = fld
-            continue
-        n = normalize(
-            loc.line.text,
-            raw_format=spec["raw_format"],
-            unit=spec["unit"],
-            rounding=str(spec.get("rounding", "unknown")),
-        )
-        fld["raw"] = loc.line.text
-        fld["unit"] = spec["unit"]
-        fld["rounding"] = spec.get("rounding", "unknown")
-        fld["source_row"] = loc.row_text
-        fld["bbox"] = [loc.line.x0, loc.line.y0, loc.line.x1, loc.line.y1]
-        fld["confidence"] = round(min(loc.line.conf, loc.score), 3)
-        fld["reasons"] += n.reasons
-        if n.value is not None:
-            fld["value"] = int(n.value) if n.value == n.value.to_integral_value() else str(n.value)
+        fld = _extract_one(lines, spec)
+        if spec.get("pair"):
+            # Ô cặp mang vị trí + đơn vị riêng (ADR-029); định dạng và cách làm tròn đã học luôn
+            # theo ô chính. Template cũ (ADR-025) không lưu đơn vị cặp → dùng đơn vị ô chính.
+            norm = {k: spec[k] for k in ("raw_format", "unit", "rounding") if k in spec}
+            twin_spec = {**spec["pair"], **norm, "unit": spec["pair"].get("unit", spec.get("unit"))}
+            fld = _check_pair(fld, _extract_one(lines, twin_spec))
         out[name] = fld
     return out
+
+
+def _same_quantity(a: Any, b: Any) -> bool:
+    """Hai ô của cặp cùng đại lượng: bằng nhau, hoặc một bên còn phần lẻ mà cắt/làm tròn ra đúng
+    bên kia (ô đô in `1025`, ô cent in `102531` → 1025.31; ADR-029)."""
+    x, y = Decimal(str(a)), Decimal(str(b))
+    if x == y:
+        return True
+    for frac, whole in ((x, y), (y, x)):
+        rounded = (frac.to_integral_value(ROUND_DOWN), frac.to_integral_value(ROUND_HALF_UP))
+        if frac != frac.to_integral_value() and whole in rounded:
+            return True
+    return False
+
+
+def _check_pair(main: dict[str, Any], twin: dict[str, Any]) -> dict[str, Any]:
+    """Luật cặp ô (ADR-025): màn hình in cùng một số ở hai ô; hai lần đọc độc lập phải khớp.
+
+    Không chọn hộ bên nào khi lệch: giữ ô chính và gắn `pair_disagree`. Ô chính không đọc được
+    mà ô cặp đọc được → dùng ô cặp (cũng là ô OCR đọc thật theo template) kèm `pair_missing`.
+    """
+    if main["value"] is None and twin["value"] is not None:
+        twin["reasons"] = [*twin["reasons"], "pair_missing"]
+        return twin
+    if twin["value"] is None:
+        if main["value"] is not None:
+            main["reasons"] = [*main["reasons"], "pair_missing"]
+        return main
+    if not _same_quantity(main["value"], twin["value"]):
+        main["reasons"] = [*main["reasons"], "pair_disagree"]
+    return main
+
+
+def _extract_one(lines: list[TextLine], spec: dict[str, Any]) -> dict[str, Any]:
+    loc = REGISTRY[spec["locator"]](lines, spec)
+    fld = stub._empty_field()
+    fld["reasons"] = list(loc.reasons)
+    if loc.line is None:
+        fld["status"] = "unreadable"
+        return fld
+    n = normalize(
+        loc.line.text,
+        raw_format=spec["raw_format"],
+        unit=spec["unit"],
+        rounding=str(spec.get("rounding", "unknown")),
+    )
+    fld["raw"] = loc.line.text
+    fld["unit"] = spec["unit"]
+    fld["rounding"] = spec.get("rounding", "unknown")
+    fld["source_row"] = loc.row_text
+    fld["bbox"] = [loc.line.x0, loc.line.y0, loc.line.x1, loc.line.y1]
+    fld["confidence"] = round(min(loc.line.conf, loc.score), 3)
+    fld["reasons"] += n.reasons
+    if n.value is not None:
+        fld["value"] = int(n.value) if n.value == n.value.to_integral_value() else str(n.value)
+    return fld
 
 
 def vision_fields(
@@ -293,6 +336,53 @@ def apply_row_memory(
     }
 
 
+def apply_position_memory(
+    fields: dict[str, dict[str, Any]],
+    vr: VisionRows,
+    spec: dict[str, Any] | None,
+    ocr_texts: list[str],
+) -> dict[str, Any]:
+    """ADR-031: dự phòng cho nhánh Vision của template (seed chỉ có locator Vision, vd keno).
+
+    Chỉ điền trường mà Vision không trả được số nào (`raw` None) bằng bộ nhớ vị trí trong cột
+    của chính template đó (`predict_position`). Không bao giờ thay số Vision đã đọc. Luôn
+    `needs_review`, gắn `vision_position_memory`; trả check cùng tên.
+    """
+    parts: list[str] = []
+    hits = 0
+    for name in ("in", "out"):
+        fld = fields[name]
+        if fld.get("raw") is not None:
+            parts.append(f"{name}=vision_read")
+            continue
+        raw, value, why = predict_position(spec, vr, name)
+        parts.append(f"{name}={why}")
+        if why != "ok" or value is None:
+            continue
+        hits += 1
+        unit, rnd = next(
+            ((u, r) for u, r in COMBOS if apply_combo(raw, u, r) == value), ("dollar", "unknown")
+        )
+        fld.update(
+            raw=raw,
+            value=_num_out(value),
+            unit=unit,
+            rounding="none" if rnd == "keep" else rnd,
+            status="needs_review",
+            bbox=None,
+            reasons=[
+                "vision_proposed",
+                "vision_position_memory",
+                "ocr_corroborated" if ocr_has(raw, ocr_texts) else "ocr_not_corroborated",
+            ],
+        )
+    return {
+        "check": "vision_position_memory",
+        "passed": hits > 0,
+        "detail": "; ".join(parts),
+    }
+
+
 def _finish_shadow(
     out: PipelineOutput,
     fut: "Future[VisionRows] | None",
@@ -324,6 +414,7 @@ def _finish_shadow(
 
 BENIGN_REASONS = frozenset({"rounding_unknown"})  # cờ không làm mất "trích sạch"
 ROW_MEMORY = 1  # 1 = bật Mức 0 ở nhánh Vision tổng quát; replay tắt bằng --set run.ROW_MEMORY=0
+POS_MEMORY = 1  # 1 = nhánh Vision của template đọc mọi dòng + dự phòng vị trí (ADR-031)
 
 
 def clean_extraction(
@@ -334,6 +425,78 @@ def clean_extraction(
         if f.get("value") is None or set(f.get("reasons", [])) - allowed_reasons:
             return False
     return fields["in"].get("bbox") != fields["out"].get("bbox")
+
+
+def rivals_agree(
+    lines: list[TextLine],
+    rivals: Sequence[str],
+    by_key: Mapping[str, LearnedTemplate],
+    scores: Mapping[str, float] | None = None,
+) -> tuple[dict[str, Any], str] | None:
+    """ADR-025: nhiều template cùng khớp (mơ hồ) nhưng MỌI template trích sạch ra cùng IN/OUT.
+
+    Thường gặp khi một màn hình có vài template (seed + học thêm từ ảnh lệch). Không chọn bên nào
+    là "đúng loại" — chỉ dùng kết quả khi mọi đối thủ đồng thuận; một đối thủ không trích được,
+    có cờ, hoặc ra số khác → None (giữ đường cũ). Trả (profile, nguồn) của đối thủ đứng đầu.
+    """
+    if len(rivals) < 2 or (scores and any(scores[k] < DEFAULT_ACCEPT for k in rivals)):
+        return None
+    seen: set[tuple[Decimal, Decimal]] = set()
+    first: tuple[dict[str, Any], str] | None = None
+    for k in rivals:
+        lt = by_key.get(k)
+        profile, source = (lt.profile(), lt.key) if lt else (load_profile(k), f"seed:{k}")
+        if profile is None or not supported(profile):
+            return None
+        fields = extract_fields(lines, profile)
+        if not clean_extraction(fields):
+            return None
+        seen.add((Decimal(str(fields["in"]["value"])), Decimal(str(fields["out"]["value"]))))
+        first = first or (profile, source)
+    return first if len(seen) == 1 else None
+
+
+TITLE_FLOOR = 0.5  # điểm matcher tối thiểu để tiêu đề cứu được (khác loại thường ≤ 0.65)
+TITLE_RESCUE = 1  # replay tắt bằng --set run.TITLE_RESCUE=0
+
+
+def title_anchor_rescue(
+    lines: list[TextLine],
+    res: MatchResult,
+    by_key: Mapping[str, LearnedTemplate],
+    vision_open: bool,
+) -> tuple[dict[str, Any], str, str] | None:
+    """ADR-027: matcher bỏ cuộc nhưng ứng viên đứng đầu là seed có `screen.title_anchor` và OCR
+    đọc được đúng dòng tiêu đề đó (khớp mờ trên CẢ dòng ≥ ANCHOR_MIN) → dùng seed đó.
+
+    Chỉ xét ứng viên đứng đầu và chỉ khi không có ứng viên khác cũng mang tiêu đề có trên ảnh.
+    Luôn `needs_review` như mọi kết quả v1. Trả (profile, nguồn, tiêu đề khớp).
+    """
+    best = res.runner_up if res.template is None and TITLE_RESCUE else None
+    if best is None or best in by_key or res.score < TITLE_FLOOR:
+        return None
+    texts = [compact(t.text) for t in lines]
+
+    def title_on_screen(name: str) -> str | None:
+        p = load_profile(name)
+        for a in ((p or {}).get("screen") or {}).get("title_anchor") or []:
+            ca = compact(a)
+            if ca and any(SequenceMatcher(None, ca, t).ratio() >= ANCHOR_MIN for t in texts):
+                return str(a)
+        return None
+
+    anchor = title_on_screen(best)
+    if anchor is None:
+        return None
+    others = [
+        k for k, s in res.scores.items() if k != best and k not in by_key and s >= TITLE_FLOOR
+    ]
+    if any(title_on_screen(k) for k in others):
+        return None
+    p = load_profile(best)
+    if p is None or not (supported(p) or ("vision" in p and vision_open)):
+        return None
+    return p, f"seed:{best}", anchor
 
 
 def select_profile(
@@ -371,6 +534,27 @@ def select_profile(
             return p, ["screen_auto_matched"], [ok], f"seed:{res.template}"
         detail += "; template không dùng được (chưa có profile/locator hoặc cổng Vision đóng)"
     check = {"check": "screen_match", "passed": False, "detail": detail}
+    titled = title_anchor_rescue(lines, res, by_key, vision is not None)
+    if titled is not None:
+        profile, key, anchor = titled
+        evidence = {
+            "check": "title_anchor",
+            "passed": True,
+            "detail": f"{key} (điểm {res.score:.2f}): OCR đọc được tiêu đề {anchor!r}",
+        }
+        return profile, ["screen_auto_matched", "title_anchor"], [check, evidence], key
+    if res.reason == "ambiguous":
+        rivals = [k for k, s in res.scores.items() if res.score - s < DEFAULT_MARGIN]
+        rivals.sort(key=lambda k: -res.scores[k])
+        agreed = rivals_agree(lines, rivals, by_key, res.scores)
+        if agreed is not None:
+            profile, key = agreed
+            evidence = {
+                "check": "rivals_agree",
+                "passed": True,
+                "detail": f"{len(rivals)} templates trích cùng IN/OUT: {', '.join(rivals)}",
+            }
+            return profile, ["screen_auto_matched", "rivals_agree"], [check, evidence], key
     if res.reason == "ambiguous" and template_info:
         rivals = [k for k, s in res.scores.items() if res.score - s < DEFAULT_MARGIN]
         if all(res.scores[k] >= DEFAULT_ACCEPT for k in rivals):
@@ -481,8 +665,11 @@ def run_pipeline(
     use_vision = not supported(profile) and "vision" in profile
     ocr_fields: dict[str, dict[str, Any]] | None = None
     memory_rows: VisionRows | None = None
-    if source == "generic" and vision is not None and rows_fut is None:
-        rows_fut = _start_rows(work, vision)  # Mức 0 cần các dòng Vision đọc, kể cả khi tắt bóng
+    # Mức 0 (generic) và bộ nhớ vị trí (template chỉ có locator Vision, ADR-031) cần các dòng
+    # Vision đọc, kể cả khi tắt bóng; với template, bản đọc này còn để review dạy vị trí.
+    template_vision = use_vision and source not in (None, "generic") and bool(POS_MEMORY)
+    if (source == "generic" or template_vision) and vision is not None and rows_fut is None:
+        rows_fut = _start_rows(work, vision)
     if use_vision and vision is not None:
         fields, candidates, vchecks = vision_fields(work, lines, profile, vision, deadline)
         extra_checks += vchecks
@@ -491,6 +678,18 @@ def run_pipeline(
             if memory_rows is not None:
                 extra_checks.append(
                     apply_row_memory(fields, memory_rows, template_info, [t.text for t in lines])
+                )
+        elif template_vision and rows_fut is not None:
+            memory_rows, _ = _await_rows(rows_fut, deadline)
+            ti = (template_info or {}).get(source or "")
+            if memory_rows is not None and any(f.get("raw") is None for f in fields.values()):
+                extra_checks.append(
+                    apply_position_memory(
+                        fields,
+                        memory_rows,
+                        ti.vision_spec if ti else None,
+                        [t.text for t in lines],
+                    )
                 )
     else:
         fields = extract_fields(lines, profile)

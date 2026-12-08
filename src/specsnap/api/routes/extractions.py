@@ -8,17 +8,24 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import case, exists, func, select, update
+from sqlalchemy import Select, case, exists, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specsnap.api.deps import Auth, get_session, require_scope
 from specsnap.api.errors import ApiError, invalid_param, invalid_state, not_found
-from specsnap.api.serialize import serialize_job
+from specsnap.api.serialize import serialize_job, serialize_vision_call
 from specsnap.core.ids import new_id
 from specsnap.core.images import detect_image
 from specsnap.db.base import utcnow
-from specsnap.db.models import ExtractionJob, ExtractionResult, Review, ScreenTemplate
+from specsnap.db.models import (
+    ExtractionJob,
+    ExtractionResult,
+    Review,
+    ScreenTemplate,
+    UsageEvent,
+    VisionCall,
+)
 from specsnap.learning.service import CellError, check_cells, learn_from_review
 
 router = APIRouter(prefix="/v1/extractions", tags=["extractions"])
@@ -40,18 +47,28 @@ def _effective_label_expr() -> Any:
     return func.coalesce(ExtractionJob.label, seed)
 
 
+def _extractions() -> Select[tuple[ExtractionJob, ExtractionResult, Review, str, UsageEvent]]:
+    latest_review = (
+        select(Review.id)
+        .where(Review.job_id == ExtractionJob.id)
+        .order_by(Review.created_at.desc(), Review.id.desc())
+        .limit(1)
+        .correlate(ExtractionJob)
+        .scalar_subquery()
+    )
+    return (
+        select(ExtractionJob, ExtractionResult, Review, ScreenTemplate.status, UsageEvent)
+        .select_from(ExtractionJob)
+        .outerjoin(ExtractionResult, ExtractionResult.job_id == ExtractionJob.id)
+        .outerjoin(Review, Review.id == latest_review)
+        .outerjoin(ScreenTemplate, ScreenTemplate.id == ExtractionJob.template_id)
+        .outerjoin(UsageEvent, UsageEvent.job_id == ExtractionJob.id)
+    )
+
+
 async def _load(session: AsyncSession, job: ExtractionJob) -> dict[str, Any]:
-    result = await session.get(ExtractionResult, job.id)
-    review = (
-        await session.execute(
-            select(Review)
-            .where(Review.job_id == job.id)
-            .order_by(Review.created_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    tpl = await session.get(ScreenTemplate, job.template_id) if job.template_id else None
-    return serialize_job(job, result, review, tpl.status if tpl else None)
+    row = (await session.execute(_extractions().where(ExtractionJob.id == job.id))).one()
+    return serialize_job(*row)
 
 
 async def _get_owned(session: AsyncSession, auth: Auth, job_id: str) -> ExtractionJob:
@@ -215,11 +232,20 @@ async def _idempotent(
 @router.get("/{job_id}")
 async def get_extraction(
     job_id: str,
+    include_vision_calls: bool = False,
     auth: Auth = Depends(require_scope("extractions:read")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     job = await _get_owned(session, auth, job_id)
-    return await _load(session, job)
+    data = await _load(session, job)
+    if include_vision_calls:
+        calls = await session.scalars(
+            select(VisionCall)
+            .where(VisionCall.job_id == job.id)
+            .order_by(VisionCall.started_at, VisionCall.call_id)
+        )
+        data["vision_calls"] = [serialize_vision_call(call) for call in calls]
+    return data
 
 
 @router.get("")
@@ -251,7 +277,7 @@ async def list_extractions(
         eff = _effective_label_expr()
         conds.append(eff.is_(None) if label == "other" else eff == label)
     if review_status:
-        has_review = exists().where(Review.job_id == ExtractionJob.id)
+        has_review = exists().where(Review.job_id == ExtractionJob.id).correlate(ExtractionJob)
         if review_status == "done":
             conds.append(has_review)
         else:
@@ -274,20 +300,20 @@ async def list_extractions(
         )
     ).scalar_one()
 
-    stmt = select(ExtractionJob).outerjoin(ExtractionResult, join_on).where(*conds)
+    stmt = _extractions().where(*conds)
     if after:
         stmt = stmt.where(ExtractionJob.id < after)  # ULID tăng theo thời gian
     stmt = stmt.order_by(ExtractionJob.id.desc())
     if offset:
         stmt = stmt.offset(offset)
-    rows = (await session.execute(stmt.limit(limit + 1))).scalars().all()
+    rows = (await session.execute(stmt.limit(limit + 1))).all()
     has_more = len(rows) > limit
     page = rows[:limit]
     return {
         "object": "list",
-        "data": [await _load(session, j) for j in page],
+        "data": [serialize_job(*row) for row in page],
         "has_more": has_more,
-        "next_cursor": page[-1].id if has_more and page else None,
+        "next_cursor": page[-1][0].id if has_more and page else None,
         "total": total,
     }
 

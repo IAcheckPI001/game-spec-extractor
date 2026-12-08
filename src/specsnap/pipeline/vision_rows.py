@@ -3,6 +3,8 @@
 - `VisionRows`: một lần gọi Vision trả mọi số trên màn hình kèm tên dòng/cột, và đoán thẳng IN/OUT.
 - Bộ nhớ theo tên dòng (`vision_spec` của template): (tên dòng, cột, thứ tự trùng tên) + cách quy
   đổi (đơn vị, làm tròn) cho IN/OUT, học từ số người dùng xác nhận/sửa, thu hẹp qua nhiều mẫu.
+- Bộ nhớ vị trí trong cột (`vision_spec[f]["pos"]`, ADR-031): (cột có tên, thứ tự trong cột), dự
+  phòng khi Vision không đọc được nhãn dòng.
 - `score_shadow`: luật tự duyệt v1 — hai nguồn độc lập (OCR template, Vision) ra CÙNG giá trị.
   Chạy bóng: chỉ ghi lại "lẽ ra tự duyệt", quyết định vẫn `needs_review`.
 
@@ -228,6 +230,113 @@ def predict_any(
     return found[sources[0]][0], values.pop(), "ok", sources
 
 
+# ---------------------------------------------------------------- vị trí trong cột (ADR-031)
+POS_MIN = 2  # số mẫu có nhãn tối thiểu cùng chỉ ra một vị trí trước khi dùng
+
+
+def column_positions(rows: list[dict[str, Any]]) -> list[tuple[str, int, dict[str, Any]]]:
+    """(cột, thứ tự trong cột, dòng) cho các dòng thuộc cột CÓ TÊN, theo thứ tự Vision liệt kê.
+
+    Cột không tên không có vị trí: thứ tự dòng không tên không ổn định giữa các ảnh (replay
+    Meters / BILL TOTALBILL: khớp nhầm).
+    """
+    seen: dict[str, int] = {}
+    out: list[tuple[str, int, dict[str, Any]]] = []
+    for r in rows:
+        col = norm_label(r.get("column"))
+        if not col:
+            continue
+        out.append((col, seen.get(col, 0), r))
+        seen[col] = seen.get(col, 0) + 1
+    return out
+
+
+def column_sizes(rows: list[dict[str, Any]]) -> dict[str, int]:
+    sizes: dict[str, int] = {}
+    for col, _, _ in column_positions(rows):
+        sizes[col] = sizes.get(col, 0) + 1
+    return sizes
+
+
+def _learn_position(
+    old: dict[str, Any] | None, vr: VisionRows, t: Decimal
+) -> dict[str, Any] | None:
+    """Thu hẹp bộ nhớ vị trí của một trường bằng đáp án.
+
+    Chỉ học từ dòng CÓ NHÃN ra đúng số (nhãn xác nhận vị trí); giữ GIAO các vị trí qua các mẫu
+    (keno: `CASH IN` có ở cả cột MASTER lẫn PERIOD). Mâu thuẫn → học lại từ mẫu này (n = 1).
+    Không có dòng nào để học → giữ nguyên.
+    """
+    hits = [
+        ((col, i), c)
+        for col, i, r in column_positions(vr.rows)
+        if norm_label(r.get("label")) and (c := combos_for(r.get("raw"), t))
+    ]
+    if not hits:
+        return old
+    sizes = column_sizes(vr.rows)
+    keys = {k for k, _ in hits}
+    combos = set().union(*(c for _, c in hits))
+    old_keys = {(str(c), int(i)) for c, i in (old or {}).get("keys") or []}
+    old_combos = {(str(u), str(r)) for u, r in (old or {}).get("combos") or []}
+    inter, cc = keys & old_keys, combos & old_combos
+    seen: dict[str, set[int]] = {}
+    if inter and cc:
+        keys, combos, n = inter, cc, int((old or {}).get("n", 0)) + 1
+        seen = {c: set(v) for c, v in ((old or {}).get("sizes") or {}).items()}
+    else:
+        n = 1
+    # Số dòng của cột ở mọi mẫu có nhãn xác nhận vị trí (Vision có khi gộp giờ + ngày làm một
+    # dòng: 8 → 7 dòng mà vị trí vẫn đúng).
+    cols = sorted({col for col, _ in keys})
+    for col in cols:
+        seen.setdefault(col, set()).add(sizes[col])
+    return {
+        "keys": sorted([col, i] for col, i in keys),
+        "combos": sorted(map(list, combos)),
+        "sizes": {col: sorted(seen[col]) for col in cols},
+        "n": n,
+    }
+
+
+def predict_position(
+    spec: dict[str, Any] | None, vr: VisionRows, f: str
+) -> tuple[str | None, Decimal | None, str]:
+    """(raw, giá trị, lý do) cho trường `f` theo bộ nhớ vị trí trong cột (ADR-031).
+
+    Dự phòng khi Vision không trả được IN/OUT (thường vì không đọc được nhãn dòng). Chỉ dùng
+    khi vị trí đã được ≥ POS_MIN mẫu xác nhận, mỗi cột đã học có số dòng từng gặp ở các mẫu xác
+    nhận (ảnh cắt mất dòng thì thứ tự lệch), và mọi vị trí cho cùng một giá trị. Giá trị luôn là
+    số Vision đọc được, chỉ quy đổi theo cách đã học.
+    """
+    pos = ((spec or {}).get(f) or {}).get("pos") or {}
+    keys = pos.get("keys") or []
+    if not keys:
+        return None, None, "no_position"
+    if int(pos.get("n", 0)) < POS_MIN:
+        return None, None, "position_unconfirmed"
+    sizes = column_sizes(vr.rows)
+    for col, allowed in (pos.get("sizes") or {}).items():
+        if sizes.get(col) not in allowed:
+            return None, None, "column_size_changed"
+    want = {(str(c), int(i)) for c, i in keys}
+    rows = [r for col, i, r in column_positions(vr.rows) if (col, i) in want]
+    if len(rows) != len(want):
+        return None, None, "row_missing"
+    combos = [tuple(c) for c in pos.get("combos") or []]
+    common: set[Decimal] | None = None
+    for r in rows:
+        vals = {v for c in combos if (v := apply_combo(r.get("raw"), *c)) is not None}
+        common = vals if common is None else common & vals
+    if not common:
+        return None, None, "position_conflict"
+    if len(common) != 1:
+        return rows[0].get("raw"), None, "unit_unresolved"
+    value = common.pop()
+    raw = next((r.get("raw") for r in rows if parse_raw(r.get("raw")) == value), None)
+    return raw or rows[0].get("raw"), value, "ok"
+
+
 def learn_spec(
     spec: dict[str, Any] | None, vr: VisionRows, truth: dict[str, Any]
 ) -> tuple[dict[str, Any], str]:
@@ -269,6 +378,12 @@ def learn_spec(
         else:
             new[f] = {"keys": [k for k, _ in cand], "combos": sorted(map(list, all_combos))}
             states.append("reset")
+    for f in FIELDS:  # bộ nhớ vị trí (ADR-031) đi kèm, không đổi trạng thái học tên dòng
+        t = to_decimal(truth.get(f))
+        old_pos = (old.get(f) or {}).get("pos")
+        pos = _learn_position(old_pos, vr, t) if t is not None else old_pos
+        if pos:
+            new[f] = {**new[f], "pos": pos}
     if all(s == "unreadable" for s in states):
         return new, "unreadable"
     new["samples"] += 1

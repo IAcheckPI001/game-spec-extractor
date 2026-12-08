@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from specsnap.db.models import ExtractionJob, ExtractionResult, Review
+from specsnap.db.models import ExtractionJob, ExtractionResult, Review, UsageEvent, VisionCall
 
 
 def iso(dt: datetime | None) -> str | None:
@@ -24,6 +24,7 @@ def serialize_job(
     result: ExtractionResult | None,
     review: Review | None,
     template_status: str | None = None,
+    usage: UsageEvent | None = None,
 ) -> dict[str, Any]:
     return {
         "id": job.id,
@@ -46,6 +47,7 @@ def serialize_job(
         "fields": result.fields if result else {},
         "quality": result.quality if result else {},
         "checks": result.checks if result else [],
+        "usage": serialize_usage(usage, result),
         "reject_reasons": result.reject_reasons if result else [],
         "review": {
             "status": "done"
@@ -59,4 +61,41 @@ def serialize_job(
         "created_at": iso(job.created_at),
         "completed_at": iso(job.completed_at),
         "artifacts_expire_at": iso(job.expires_at),
+    }
+
+
+def serialize_usage(
+    usage: UsageEvent | None, result: ExtractionResult | None
+) -> dict[str, Any] | None:
+    if usage is None:
+        return None
+    used_llm = usage.used_llm
+    if usage.usage_status == "legacy_unknown" and not used_llm:
+        # Older workers can still write their default false after the schema upgrade.
+        evidence = result and (
+            isinstance(result.vision, dict)
+            or any(c.get("check") == "vision_reads" and c.get("passed") for c in result.checks)
+        )
+        used_llm = True if evidence else None
+    return {
+        "used_llm": used_llm,
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "duration_ms": usage.duration_ms,
+        "usage_status": usage.usage_status,
+    }
+
+
+def serialize_vision_call(call: VisionCall) -> dict[str, Any]:
+    return {
+        "call_id": call.call_id,
+        "worker_attempt": call.worker_attempt,
+        "operation": call.operation,
+        "variant": call.variant,
+        "model": call.model,
+        "started_at": call.started_at.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "status": call.status,
+        "duration_ms": call.duration_ms,
+        "input_tokens": call.input_tokens,
+        "output_tokens": call.output_tokens,
     }

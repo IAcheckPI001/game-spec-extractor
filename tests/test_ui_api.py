@@ -1,11 +1,13 @@
 """API phát sinh cho giao diện kiểm thử /ui: offset/total, review_status, label=other, artifacts."""
 
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import update
 
 from specsnap.core.ids import new_id
-from specsnap.db.models import ExtractionJob, ExtractionResult, Review
+from specsnap.db.base import utcnow
+from specsnap.db.models import ExtractionJob, ExtractionResult, Review, UsageEvent, VisionCall
 from tests.conftest import PNG, Env, MakeEnv
 
 
@@ -137,3 +139,125 @@ async def test_ui_page_served_and_switchable(make_env: MakeEnv) -> None:
     assert "SpecSnap" in r.text
     off = await make_env(run_worker=False, enable_ui=False)
     assert (await off.client.get("/ui")).status_code == 404
+
+
+async def test_vision_usage_list_and_owned_call_history(make_env: MakeEnv) -> None:
+    env = await make_env(run_worker=False)
+    org = await env.make_org()
+    key = await env.make_key(org)
+    stranger = await env.make_key()
+    job = await env.insert_job(org, status="failed", error={"code": "job_timeout"})
+    start = utcnow()
+    # The SDK retried on the first worker attempt. A second worker attempt also timed out.
+    attempts = [(1, "ReadTimeout", None, None), (1, "http_200", 42, 0), (2, "pending", None, None)]
+    async with env.sf() as session:
+        session.add(
+            UsageEvent(
+                job_id=job,
+                org_id=org,
+                api_key_id="key",
+                used_llm=True,
+                usage_status="partial",
+                input_tokens=42,
+                output_tokens=0,
+                duration_ms=2000,
+            )
+        )
+        for index, (attempt, status, n_in, n_out) in reversed(list(enumerate(attempts))):
+            session.add(
+                VisionCall(
+                    call_id=f"vc_{index}",
+                    job_id=job,
+                    worker_attempt=attempt,
+                    model="test",
+                    operation="read",
+                    variant="original",
+                    started_at=start + timedelta(milliseconds=index),
+                    status=status,
+                    input_tokens=n_in,
+                    output_tokens=n_out,
+                    duration_ms=None if status == "pending" else 100,
+                )
+            )
+        await session.commit()
+
+    summary = {
+        "used_llm": True,
+        "input_tokens": 42,
+        "output_tokens": 0,
+        "usage_status": "partial",
+        "duration_ms": 2000,
+    }
+    page = await _list(env, key)
+    assert page["total"] == 1 and page["data"][0]["usage"] == summary
+    assert "vision_calls" not in page["data"][0]
+    url = f"/v1/extractions/{job}"
+    assert "vision_calls" not in (await env.client.get(url, headers=env.auth(key))).json()
+    detail = url + "?include_vision_calls=true"
+    data = (await env.client.get(detail, headers=env.auth(key))).json()
+    assert data["usage"] == summary
+    calls = data["vision_calls"]
+    assert [c["call_id"] for c in calls] == ["vc_0", "vc_1", "vc_2"]
+    assert [
+        (c["worker_attempt"], c["status"], c["input_tokens"], c["output_tokens"]) for c in calls
+    ] == attempts
+    assert [c["duration_ms"] for c in calls] == [100, 100, None]
+    assert all(c["started_at"].endswith("Z") and c["variant"] == "original" for c in calls)
+    assert (await env.client.get(detail)).status_code == 401
+    assert (await env.client.get(detail, headers=env.auth(stranger))).status_code == 404
+    assert not (await _list(env, stranger))["data"]
+    writer = await env.make_key(org, scopes=["extractions:write"])
+    assert (await env.client.get(detail, headers=env.auth(writer))).status_code == 403
+
+
+async def test_usage_zero_unknown_and_missing(make_env: MakeEnv) -> None:
+    env = await make_env(run_worker=False)
+    org = await env.make_org()
+    key = await env.make_key(org)
+    ocr = await _seed(env, org)
+    legacy = await _seed(env, org)
+    known = await _seed(env, org)
+    queued = await env.insert_job(org)
+    async with env.sf() as session:
+        for job in (ocr, legacy, known):
+            measured = job == ocr
+            session.add(
+                UsageEvent(
+                    job_id=job,
+                    org_id=org,
+                    api_key_id="key",
+                    used_llm=False,
+                    usage_status="complete" if measured else "legacy_unknown",
+                    input_tokens=0 if measured else None,
+                    output_tokens=0 if measured else None,
+                    duration_ms=0 if measured else 111,
+                )
+            )
+        await session.execute(
+            update(ExtractionResult)
+            .where(ExtractionResult.job_id == known)
+            .values(vision={"rows": []})
+        )
+        await session.commit()
+    by_id = {e["id"]: e["usage"] for e in (await _list(env, key))["data"]}
+    assert by_id[queued] is None
+    assert by_id[ocr] == {
+        "used_llm": False,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "duration_ms": 0,
+        "usage_status": "complete",
+    }
+    assert by_id[legacy] == {
+        "used_llm": None,
+        "input_tokens": None,
+        "output_tokens": None,
+        "duration_ms": 111,
+        "usage_status": "legacy_unknown",
+    }
+    assert by_id[known] == {**by_id[legacy], "used_llm": True}
+    for job in (legacy, ocr, queued):
+        response = await env.client.get(
+            f"/v1/extractions/{job}?include_vision_calls=true", headers=env.auth(key)
+        )
+        assert response.json()["vision_calls"] == []

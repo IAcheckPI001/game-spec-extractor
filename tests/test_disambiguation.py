@@ -114,14 +114,14 @@ async def test_record_screen_learns_after_user_picks_cells(env: Env) -> None:
     assert first["learning"]["outcome"] == "ambiguous"
     cands = first["learning"]["candidates"]
     assert {c["row"] for c in cands["in"]} == {"TOTAL IN", "TOTAL IN COIN"}
-    assert {c["row"] for c in cands["out"]} == {"TOTAL OUT", "TOTAL DROP POINTS"}
+    # ADR-029: OUT in ở TOTAL OUT và TOTAL DROP POINTS (cùng đại lượng) → học làm cặp, không hỏi
+    assert "out" not in cands
     pick_in = next(c for c in cands["in"] if c["row"] == "TOTAL IN")
-    pick_out = next(c for c in cands["out"] if c["row"] == "TOTAL OUT")
     assert pick_in["units"] == ["cent"] and pick_in["text"] == "1906500"
 
     body: dict[str, Any] = {
         "values": {"in": 19065, "out": 10356},
-        "cells": {"in": pick_in["line"], "out": pick_out["line"]},
+        "cells": {"in": pick_in["line"], "out": idx(lines, "1035600", 130)},
     }
     second = await review(env, key, job1, body)
     assert second["learning"]["outcome"] == "learned"

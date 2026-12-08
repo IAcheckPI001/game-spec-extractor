@@ -23,9 +23,9 @@ from specsnap.db.models import (
     TemplateSample,
     TemplateVersion,
 )
-from specsnap.learning.derive import derive_field, spec_reproduces
+from specsnap.learning.derive import derive_field, pair_location, spec_reproduces
 from specsnap.learning.disambiguate import prior_examples, resolve_locations
-from specsnap.learning.localize import Localized, localize
+from specsnap.learning.localize import Localized, localize, pair_up
 from specsnap.learning.rounding import (
     FIELDS,
     MODES,
@@ -54,7 +54,7 @@ from specsnap.pipeline.run import (
     supported,
 )
 from specsnap.pipeline.textlines import TextLine, group_rows, screen_group_key
-from specsnap.pipeline.vision_rows import VisionRows, learn_spec
+from specsnap.pipeline.vision_rows import VisionRows, learn_spec, predict
 
 DEFAULT_N = 5
 DEFAULT_K = 5
@@ -371,6 +371,10 @@ async def load_templates(session: AsyncSession) -> TemplateStore:
     # và lớp đè làm tròn.
     for label, row in (await _seed_rows(session)).items():
         info.setdefault(f"seed:{label}", _info(row))
+    # Template chỉ-Vision (ADR-030): không vào matcher (không có rule OCR), chỉ góp bộ nhớ dòng
+    # cho Mức 0 ở nhánh Vision tổng quát.
+    for row in await _vision_only_rows(session):
+        info[f"vision:{row.id}"] = _info(row)
     return TemplateStore(learned, seed_extra, info)
 
 
@@ -552,9 +556,13 @@ VISION_TARGET_OUTCOMES = (
     "linked",
     "learned",
     "unlocalized",
+    "ambiguous",
     "rounding_pending",
     "rounding_conflict",
 )
+# OCR không học được rule: template của job lấy từ `learning.template_id` (template đã dùng).
+_NO_OCR_RULE = ("unlocalized", "ambiguous")
+VISION_ONLY = "vision_only"  # settings: template chỉ có bộ nhớ dòng Vision, không rule OCR
 
 
 async def _learn_vision(
@@ -564,26 +572,104 @@ async def _learn_vision(
     values: dict[str, Any],
     learning: dict[str, Any],
 ) -> str | None:
-    """Thu hẹp bộ nhớ Vision theo tên dòng của template mà job thuộc về (ADR-019).
+    """Thu hẹp bộ nhớ Vision theo tên dòng của template mà job thuộc về (ADR-019, ADR-030).
 
-    Chỉ học khi job có lần đọc Vision mọi dòng (chạy bóng) và đã gắn với một template. Gồm cả
-    `unlocalized` (OCR không đọc ra số — vd LCD): phía Vision vẫn học để gợi ý; tự duyệt vẫn cần
-    OCR xác nhận. Chỉ ghi dòng mà Vision thật sự đọc ra đúng số; không ghi số người dùng.
+    Chỉ học khi job có lần đọc Vision mọi dòng. Gồm cả khi OCR không học được rule (`unlocalized`
+    — VD LCD; `ambiguous`): phía Vision vẫn học để gợi ý; tự duyệt vẫn cần OCR xác nhận. Chỉ ghi
+    dòng mà Vision thật sự đọc ra đúng số; không ghi số người dùng.
+
+    ADR-030: review `ambiguous` không được xóa bộ nhớ cũ của template (`reset`) — template đó có
+    thể là template matcher chọn nhầm. Job không gắn template nào → template chỉ-Vision.
     """
-    if not result.vision or learning.get("outcome") not in VISION_TARGET_OUTCOMES:
+    outcome = learning.get("outcome")
+    if not result.vision or outcome not in VISION_TARGET_OUTCOMES:
         return None
-    tid = job.template_id if learning["outcome"] != "unlocalized" else learning.get("template_id")
+    vr = VisionRows.from_json(result.vision)
+    tid = learning.get("template_id") if outcome in _NO_OCR_RULE else job.template_id
     if not tid:
+        if outcome in _NO_OCR_RULE:
+            return await _learn_vision_only(session, job, result, values, vr)
         return None
     tpl = await session.get(ScreenTemplate, tid)
     if tpl is None:
         return None
-    spec, state = learn_spec(
-        tpl.settings.get("vision_spec"), VisionRows.from_json(result.vision), values
-    )
+    spec, state = learn_spec(tpl.settings.get("vision_spec"), vr, values)
+    if outcome == "ambiguous" and state == "reset":
+        return "kept"
     if state != "unreadable":
         tpl.settings = {**tpl.settings, "vision_spec": spec}  # gán mới để ORM ghi JSON
     return state
+
+
+async def _vision_only_rows(session: AsyncSession) -> list[ScreenTemplate]:
+    rows = (
+        (
+            await session.execute(
+                select(ScreenTemplate)
+                .where(
+                    ScreenTemplate.origin == "learned",
+                    ScreenTemplate.status.in_(ACTIVE_STATUSES),
+                )
+                .order_by(ScreenTemplate.created_at, ScreenTemplate.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [t for t in rows if t.settings.get(VISION_ONLY)]
+
+
+async def _learn_vision_only(
+    session: AsyncSession,
+    job: ExtractionJob,
+    result: ExtractionResult,
+    values: dict[str, Any],
+    vr: VisionRows,
+) -> str | None:
+    """ADR-030: ảnh không thuộc template nào và OCR không học được rule → nhớ màn hình bằng tên
+    dòng Vision, để Mức 0 (ADR-024) đề xuất cho ảnh sau cùng loại.
+
+    Template chỉ-Vision nào đã "nhận" ảnh này (bộ nhớ tìm thấy dòng cho một trường) được thu hẹp,
+    hoặc học lại nếu nó dự đoán sai — không để hai bộ nhớ cãi nhau ở ảnh sau. Không template nào
+    nhận → tạo mới, nhưng chỉ khi Vision đọc ra đúng CẢ HAI số ở dòng có tên.
+    """
+    fresh, state = learn_spec(None, vr, values)
+    if state != "learned":
+        return None
+    shown = {f: result.fields.get(f, {}).get("value") for f in FIELDS}
+    what = "confirm" if all(_exact(shown[f], values[f]) for f in FIELDS) else "correct"
+    claimed = [
+        t
+        for t in await _vision_only_rows(session)
+        if any(
+            predict(t.settings.get("vision_spec"), vr, f)[2]
+            not in ("no_vision_rule", "row_missing")
+            for f in FIELDS
+        )
+    ]
+    if claimed:
+        states = []
+        for tpl in claimed:
+            spec, st = learn_spec(tpl.settings.get("vision_spec"), vr, values)
+            tpl.settings = {**tpl.settings, "vision_spec": spec}
+            _push(tpl, what)
+            states.append(st)
+        job.template_id = claimed[0].id
+        return "vision_only:" + ("reset" if "reset" in states else "narrowed")
+    lines = lines_from_json(result.text_lines) if result.text_lines else []
+    tpl = ScreenTemplate(
+        id=new_id("tpl"),
+        name=None,
+        origin="learned",
+        status="learning",
+        fingerprint=compute(lines).to_dict() if lines else {},
+        settings={"n": DEFAULT_N, "k": DEFAULT_K, VISION_ONLY: True, "vision_spec": fresh},
+        recent_outcomes=[what],
+    )
+    session.add(tpl)
+    await session.flush()
+    job.template_id = tpl.id
+    return "vision_only:learned"
 
 
 async def _learn_ocr(
@@ -650,6 +736,8 @@ async def _learn_ocr(
         history = await prior_examples(session, job, lines)
         loc = resolve_locations(loc, lines, history)
         reviewed_evidence = all(v.status == "unique" for v in loc.values())
+    # ADR-025/028: một đại lượng in ở hai ô (lặp không nhãn, hoặc hai dòng có nhãn / khác đơn vị)
+    loc = {k: pair_up(v, lines, field=k) for k, v in loc.items()}
     located = _located_json(loc)
     statuses = {v.status for v in loc.values()}
     cells_same = (
@@ -676,6 +764,10 @@ async def _learn_ocr(
         cell = loc[k].cell
         assert cell is not None
         spec = derive_field(lines, cell, loc[k].rounding, loc[k].unit)
+        twin = loc[k].twin
+        if spec is not None and twin is not None:
+            pair = derive_field(lines, twin.cell, loc[k].rounding, twin.unit)  # đơn vị riêng
+            spec = {**spec, "pair": pair_location(pair)} if pair is not None else None
         if spec is None:
             _add_sample(session, job, result, tpl, "unlocalized", values, located)
             return _outcome("unlocalized", tpl, reason="cannot_derive_rule")

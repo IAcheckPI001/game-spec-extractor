@@ -195,12 +195,23 @@ def _has_foreign_label(row: list[TextLine], cell: TextLine, anchors: list[str]) 
 
 
 # ---------- positional ----------
+# "$0.00" bị OCR đọc lệch (ADR-025): `O` thay `0`, rác không-ASCII dính phía trước
+# ("吉典S0.00"), hoặc đọc ngược ký tự khi chữ nghiêng ("00'05", "00'0S", "00.OS").
+_ZERO_MONEY = re.compile(r"[^\x00-\x7f]*[$S]?\s?[0O][.,][0O]{2}")
+_ZERO_MONEY_REVERSED = re.compile(r"[0O]{2}[.,'][0O][$S5]")
+
+
+def is_zero_money(text: str) -> bool:
+    t = text.strip()
+    return bool(_ZERO_MONEY.fullmatch(t) or _ZERO_MONEY_REVERSED.fullmatch(t))
+
+
 def kind_of(text: str) -> str:
     """Kiểu ô: P phần trăm, Z tiền bằng 0, M tiền, N số/N/A, X chữ lẫn số, T chữ."""
     t = text.strip()
     if re.search(r"\d+(\.\d+)?%", t):
         return "P"
-    if re.fullmatch(r"[$S]?\s?0[.,]00", t):
+    if is_zero_money(t):
         return "Z"
     if re.match(r"[$S]\s?\d", t):
         return "M"
@@ -223,19 +234,75 @@ def _find_run(kinds: list[str], pattern: list[str]) -> int | None:
     return None
 
 
+def main_column(cells: list[TextLine]) -> list[TextLine]:
+    """Cột chính (ADR-025): nhóm ô chồng nhau theo chiều ngang, giữ nhóm đông nhất.
+
+    Bỏ số lẻ ngoài cột (VD số huy hiệu `24` ở mép phải) vốn làm lệch chỉ số/chữ ký cấu trúc.
+    Giữ nguyên thứ tự đọc của `cells`.
+    """
+    groups: list[tuple[float, float, list[TextLine]]] = []
+    for c in sorted(cells, key=lambda t: t.x0):
+        if groups and c.x0 <= groups[-1][1]:
+            lo, hi, members = groups[-1]
+            groups[-1] = (lo, max(hi, c.x1), [*members, c])
+        else:
+            groups.append((c.x0, c.x1, [c]))
+    if not groups:
+        return []
+    keep = {id(t) for t in max(groups, key=lambda g: len(g[2]))[2]}
+    return [t for t in cells if id(t) in keep]
+
+
+# Kiểu ô mà số lượng hay dao động giữa các ảnh cùng loại (OCR đọc lệch/sót ô 0 và ô %).
+_LOOSE_KINDS = frozenset("ZP")
+
+
+def loose_signature(kinds: str) -> str:
+    """Chữ ký cấu trúc nới (ADR-026) từ chuỗi kiểu ô của một ảnh mẫu.
+
+    Mỗi đoạn Z/P liên tiếp dài n → `K{max(1,n-1),n+1}` (chịu lệch ±1 ô); đoạn M/N giữ đúng số
+    lượng, nên ô tiền thừa/thiếu (thứ làm lệch hạng) vẫn ra `structure_mismatch`. Ở hai đầu
+    chuỗi cho phép thêm/bớt ô Z/P (ảnh chụp rộng/hẹp hơn mẫu một chút), không bao giờ ô M/N.
+    """
+    runs = [(m.group(1), len(m.group(0))) for m in re.finditer(r"(.)\1*", kinds)]
+    out: list[str] = []
+    for i, (k, n) in enumerate(runs):
+        if k in _LOOSE_KINDS:
+            edge = i in (0, len(runs) - 1)
+            out.append(f"{k}{{{0 if edge else max(1, n - 1)},{n + 1}}}")
+        else:
+            out.append(f"{re.escape(k)}{{{n}}}")
+    return "[ZP]*" + "".join(out) + "[ZP]*"
+
+
+def position_cells(lines: list[TextLine], spec: dict[str, Any]) -> list[TextLine]:
+    """Ô số theo thứ tự đọc mà locator positional đếm; `column: main` → chỉ cột chính."""
+    cells = [t for t in sorted(lines, key=lambda t: (t.cy, t.x0)) if kind_of(t.text) in _CELL_KINDS]
+    return main_column(cells) if spec.get("column") == "main" else cells
+
+
 @register("positional")
 def positional(lines: list[TextLine], spec: dict[str, Any]) -> Located:
     """Ô theo vị trí/cấu trúc khi không thấy chữ nhãn (docs/LABELS.md).
 
-    spec.position = {after: [kind...], skip: [kind...], index: n}; spec.structure_signature
-    (BẮT BUỘC, ADR-012) = regex khớp toàn bộ chuỗi kiểu của MỌI ô số trên màn hình; sai →
-    `structure_mismatch`. Chữ lạ chen vào làm đổi chuỗi nên bị bắt, thay vì lệch chỉ số âm thầm.
+    spec.position = {after: [kind...], skip: [kind...], index: n} hoặc {kind: K, rank: r} (ô
+    kiểu K thứ r, đếm từ 0 — ADR-026); spec.structure_signature (BẮT BUỘC, ADR-012) = regex khớp
+    toàn bộ chuỗi kiểu của MỌI ô số trên màn hình; sai → `structure_mismatch`. Chữ lạ chen vào
+    làm đổi chuỗi nên bị bắt, thay vì lệch chỉ số âm thầm.
     """
     if not spec.get("structure_signature"):
         return Located(None, 0.0, reasons=["missing_structure_signature"])
     pos = spec["position"]
-    cells = [t for t in sorted(lines, key=lambda t: (t.cy, t.x0)) if kind_of(t.text) in _CELL_KINDS]
+    cells = position_cells(lines, spec)
     kinds = [kind_of(t.text) for t in cells]
+    reasons: list[str] = []
+    if not re.fullmatch(spec["structure_signature"], "".join(kinds)):
+        reasons.append("structure_mismatch")
+    if "rank" in pos:
+        same = [c for c, k in zip(cells, kinds, strict=True) if k == pos["kind"]]
+        if int(pos["rank"]) >= len(same):
+            return Located(None, 0.0, reasons=["field_not_found", *reasons])
+        return Located(same[int(pos["rank"])], 0.8 if not reasons else 0.5, "", reasons)
     start = 0
     if pos.get("after"):
         found = _find_run(kinds, list(pos["after"]))
@@ -248,8 +315,5 @@ def positional(lines: list[TextLine], spec: dict[str, Any]) -> Located:
     idx = start + int(pos.get("index", 0))
     if idx >= len(cells):
         return Located(None, 0.0, reasons=["field_not_found"])
-    reasons: list[str] = []
-    if not re.fullmatch(spec["structure_signature"], "".join(kinds)):
-        reasons.append("structure_mismatch")
     # Điểm thấp hơn row_anchor vì không có chữ nhãn xác nhận hàng.
     return Located(cells[idx], 0.8 if not reasons else 0.5, "", reasons)

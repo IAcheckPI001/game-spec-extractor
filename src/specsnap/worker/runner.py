@@ -4,19 +4,25 @@ import asyncio
 import contextlib
 import logging
 from datetime import datetime, timedelta
-from functools import partial
+from functools import cached_property, partial
 from typing import Any
 
+from sqlalchemy import Engine, create_engine, update
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.pool import NullPool
 
 from specsnap.core.config import Settings
 from specsnap.db.base import utcnow
 from specsnap.db.models import ExtractionJob, ExtractionResult, Organization, UsageEvent
+from specsnap.db.session import configure_sqlite
+from specsnap.db.usage import VisionUsage
 from specsnap.learning.service import TemplateStoreCache
 from specsnap.pipeline.deadline import Deadline, PipelineTimeout
 from specsnap.pipeline.run import run_pipeline
 from specsnap.pipeline.stub import PipelineOutput
-from specsnap.pipeline.vision import VisionReader
+from specsnap.pipeline.vision import AnthropicVisionReader
 from specsnap.queue.base import JobQueue
 from specsnap.storage.base import ObjectStore
 
@@ -44,10 +50,18 @@ class Worker:
         self._queue = queue
         self._store = store
         self._stop = asyncio.Event()
-        self._vision: VisionReader | None = None
+        self._vision: AnthropicVisionReader | None = None
         self._templates = TemplateStoreCache()
 
-    def _vision_for(self, org_settings: dict[str, Any]) -> VisionReader | None:
+    @cached_property
+    def _usage_engine(self) -> Engine:
+        # Vision can finish on its own thread after the worker times out or shuts down.
+        url = make_url(self.settings.db_url).set(drivername="sqlite")
+        engine = create_engine(url, poolclass=NullPool)
+        configure_sqlite(engine)
+        return engine
+
+    def _vision_for(self, org_settings: dict[str, Any]) -> AnthropicVisionReader | None:
         """Cổng gửi ảnh ra ngoài (ADR-013): công tắc tổng + API key + org không tắt."""
         s = self.settings
         if not s.allow_external_llm or not s.anthropic_api_key:
@@ -55,8 +69,6 @@ class Worker:
         if org_settings.get("allow_external_llm", True) is False:
             return None
         if self._vision is None:
-            from specsnap.pipeline.vision import AnthropicVisionReader
-
             self._vision = AnthropicVisionReader(
                 s.anthropic_api_key, s.vision_model, timeout_s=s.vision_timeout_s
             )
@@ -81,15 +93,35 @@ class Worker:
 
     async def process(self, job_id: str) -> None:
         started = utcnow()
-        async with self._sf() as session:
+        async with self._sf() as session, session.begin():
             job = await session.get(ExtractionJob, job_id)
-            if job is None or job.original_object_key is None:
-                await self._fail(job_id, "image_missing", "Ảnh gốc không còn", final=True)
+            if job is None:
                 return
+            await session.execute(
+                insert(UsageEvent)
+                .values(
+                    org_id=job.org_id,
+                    api_key_id=job.api_key_id,
+                    job_id=job_id,
+                    label=job.label,
+                    used_llm=False,
+                    input_tokens=0,
+                    output_tokens=0,
+                    llm_tokens=0,
+                    usage_status="complete",
+                )
+                .on_conflict_do_nothing(index_elements=["job_id"])
+            )
+            attempt = job.attempts
             key, label = job.original_object_key, job.label
             org = await session.get(Organization, job.org_id)
             org_settings = org.settings if org is not None else {}
+        if key is None:
+            await self._fail(job_id, "image_missing", "Ảnh gốc không còn", started, final=True)
+            return
         vision = self._vision_for(org_settings)
+        if vision is not None:
+            vision = vision.with_usage(VisionUsage(self._usage_engine, job_id, attempt))
         # Luôn nạp kho (có cache): kể cả job có nhãn cũng cần lớp đè seed (ADR-020).
         async with self._sf() as session:
             templates = await self._templates.get(session)
@@ -123,11 +155,12 @@ class Worker:
                 job_id,
                 "job_timeout",
                 f"Quá {self.settings.job_timeout_s}s" + (f" (trước bước {stage})" if stage else ""),
+                started,
             )
             return
         except Exception as exc:  # noqa: BLE001 — mọi lỗi pipeline đều phải được ghi nhận
             log.warning("job %s lỗi: %r", job_id, exc)
-            await self._fail(job_id, type(exc).__name__, str(exc) or "lỗi không rõ")
+            await self._fail(job_id, type(exc).__name__, str(exc) or "lỗi không rõ", started)
             return
         await self._complete(job_id, output, started)
 
@@ -163,24 +196,28 @@ class Worker:
             if out.profile_source and out.profile_source.startswith("learned:"):
                 _, tid, ver = out.profile_source.split(":")
                 job.template_id, job.template_version = tid, int(ver)
-            session.add(
-                UsageEvent(
-                    org_id=job.org_id,
-                    api_key_id=job.api_key_id,
-                    job_id=job_id,
-                    label=job.label,
-                    decision=out.decision,
-                    duration_ms=int((now - started).total_seconds() * 1000),
+            await session.execute(
+                update(UsageEvent)
+                .where(UsageEvent.job_id == job_id)
+                .values(
+                    decision=out.decision, duration_ms=int((now - started).total_seconds() * 1000)
                 )
             )
 
-    async def _fail(self, job_id: str, code: str, message: str, *, final: bool = False) -> None:
+    async def _fail(
+        self, job_id: str, code: str, message: str, started: datetime, *, final: bool = False
+    ) -> None:
         """Còn lượt retry → xếp lại sau backoff; hết lượt → `failed`."""
         now = utcnow()
         async with self._sf() as session, session.begin():
             job = await session.get(ExtractionJob, job_id)
             if job is None:
                 return
+            await session.execute(
+                update(UsageEvent)
+                .where(UsageEvent.job_id == job_id)
+                .values(duration_ms=int((now - started).total_seconds() * 1000))
+            )
             backoff = self.settings.retry_backoff_s
             if not final and job.attempts < self.settings.max_attempts:
                 delay = backoff[min(job.attempts - 1, len(backoff) - 1)]

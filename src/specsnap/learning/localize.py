@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
+from specsnap.learning.derive import anchor_for
 from specsnap.pipeline.locators import _value_cells
 from specsnap.pipeline.normalize import clean_numeric
 from specsnap.pipeline.textlines import TextLine
@@ -36,6 +37,57 @@ class Localized:
     unit: str  # dollar | cent
     rounding: str  # none | truncate | round_half_up | unknown (suy ra từ bằng chứng)
     candidates: list[Candidate]
+    twin: Candidate | None = None  # ô cặp in lặp cùng số (ADR-025), chỉ khi status = unique
+
+
+def names_field(label: str | None, field: str) -> bool:
+    """Nhãn dòng gọi đúng tên trường: có từ `IN`/`OUT` đứng riêng, hoặc dính sau một từ ≥ 3 chữ
+    (OCR nuốt khoảng trắng: `TOTALOUT`, `BILLSIN`). `COIN`, `POINTS`, `WIN` không tính."""
+    tok = field.upper()
+    for word in (label or "").split():
+        rest = word[: -len(tok)] if word.endswith(tok) else None
+        if word == tok or (rest is not None and len(rest) >= 3 and rest.isalpha()):
+            return True
+    return False
+
+
+def pair_up(loc: Localized, lines: list[TextLine], field: str | None = None) -> Localized:
+    """ADR-025/ADR-029: số nằm ở ĐÚNG HAI ô, cùng giá trị sau quy đổi → học làm cặp ô.
+
+    Màn hình in một đại lượng hai lần: màn Accounting lặp tổng không nhãn (ADR-025); hoặc hai dòng
+    có nhãn, có thể khác đơn vị — `TOTAL OUT` = `TOTAL DROP POINTS`, `TOTAL DROP BOX` (cent) =
+    `BILLS IN` (đô) (ADR-029). Hai ô luôn bằng nhau nên ảnh khác không bao giờ tách được. Khi
+    trích, hai ô lệch nhau → `pair_disagree` (needs_review), không chọn hộ — đó cũng là ảnh phân
+    biệt mà ADR-022 chờ.
+
+    Giữ `ambiguous` khi CẢ HAI nhãn đều gọi tên trường (`OUT PAID 50` / `OUT OTHER 50`), hoặc một
+    nhãn gọi tên trường kia (`IN OTHER 50` khi tìm OUT): hai đại lượng khác nhau chỉ trùng số, chờ
+    ảnh phân biệt như ADR-022. Không biết `field` thì chỉ ghép
+    hai ô không nhãn (hành vi ADR-025).
+    Ô chính: ô có nhãn gọi tên trường; không có thì ô có nhãn; còn lại ô đứng trước.
+    """
+    if loc.status != "ambiguous" or len(loc.candidates) != 2:
+        return loc
+    a, b = sorted(loc.candidates, key=lambda c: (c.cell.cy, c.cell.x0))
+    if a.cell.box == b.cell.box or (a.value, a.fits) != (b.value, b.fits):
+        return loc
+    labels = {id(c): anchor_for(lines, c.cell) for c in (a, b)}
+    if any(labels.values()) or a.unit != b.unit:
+        if field is None:
+            return loc
+        other = "out" if field == "in" else "in"
+        if any(names_field(labels[id(c)], other) for c in (a, b)):
+            return loc  # dòng `IN OTHER` không thể là bản in lại của OUT
+        named = [c for c in (a, b) if names_field(labels[id(c)], field)]
+        if len(named) == 2:
+            return loc
+        if named:
+            a, b = (named[0], b if named[0] is a else a)
+        elif labels[id(b)] and not labels[id(a)]:
+            a, b = b, a
+    single = a.localized()
+    single.twin = b
+    return single
 
 
 def numeric_cells(lines: list[TextLine]) -> list[tuple[TextLine, Decimal, int]]:

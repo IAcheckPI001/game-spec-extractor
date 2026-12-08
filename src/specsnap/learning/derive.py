@@ -10,13 +10,14 @@ from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from typing import Any
 
 from specsnap.pipeline.locators import (
-    _CELL_KINDS,
     ANCHOR_MIN,
     NUMERIC,
     REGISTRY,
     _row_score,
     _value_cells,
     kind_of,
+    loose_signature,
+    position_cells,
 )
 from specsnap.pipeline.normalize import RAW_FORMAT
 from specsnap.pipeline.textlines import TextLine, group_rows
@@ -26,7 +27,7 @@ def _same(a: TextLine, b: TextLine) -> bool:
     return a.box == b.box and a.text == b.text
 
 
-def _anchor_for(lines: list[TextLine], cell: TextLine) -> str | None:
+def anchor_for(lines: list[TextLine], cell: TextLine) -> str | None:
     for row in group_rows(lines):
         if not any(t.box == cell.box for t in row):
             continue
@@ -65,7 +66,7 @@ def derive_field(
     lines: list[TextLine], cell: TextLine, rounding: str, unit: str = "dollar"
 ) -> dict[str, Any] | None:
     base: dict[str, Any] = {"raw_format": RAW_FORMAT, "unit": unit, "rounding": rounding}
-    anchor = _anchor_for(lines, cell)
+    anchor = anchor_for(lines, cell)
     if anchor:
         plain: dict[str, Any] = {**base, "locator": "row_anchor", "row_anchor": [anchor]}
         rivals = _rival_labels(lines, cell, anchor)
@@ -74,21 +75,32 @@ def derive_field(
             loc = REGISTRY["row_anchor"](lines, spec)
             if loc.line is not None and _same(loc.line, cell) and not loc.reasons:
                 return spec
-    cells = [t for t in sorted(lines, key=lambda t: (t.cy, t.x0)) if kind_of(t.text) in _CELL_KINDS]
-    for i, t in enumerate(cells):
-        if _same(t, cell):
-            kinds = "".join(kind_of(c.text) for c in cells)
-            spec = {
-                **base,
-                "locator": "positional",
-                "position": {"after": [], "skip": [], "index": i},
-                "structure_signature": re.escape(kinds),
-            }
-            loc = REGISTRY["positional"](lines, spec)
-            if loc.line is not None and _same(loc.line, cell) and not loc.reasons:
-                return spec
-            break
+    # Ưu tiên đếm trong cột chính (ADR-025): số lẻ ngoài cột không làm lệch chỉ số.
+    for column in ("main", None):
+        scope = {"column": column} if column else {}
+        cells = position_cells(lines, scope)
+        i = next((j for j, t in enumerate(cells) if _same(t, cell)), None)
+        if i is None:
+            continue
+        kinds = "".join(kind_of(c.text) for c in cells)
+        # ADR-026: hạng trong cùng kiểu ô + chữ ký nới (ô 0/% dao động ±1 không làm lệch).
+        spec = {
+            **base,
+            "locator": "positional",
+            **scope,
+            "position": {"kind": kinds[i], "rank": kinds[:i].count(kinds[i])},
+            "structure_signature": loose_signature(kinds),
+        }
+        loc = REGISTRY["positional"](lines, spec)
+        if loc.line is not None and _same(loc.line, cell) and not loc.reasons:
+            return spec
     return None
+
+
+def pair_location(spec: dict[str, Any]) -> dict[str, Any]:
+    """Ô cặp (ADR-025) giữ vị trí và đơn vị riêng (ADR-029: `DROP BOX` cent = `BILLS IN` đô);
+    định dạng và cách làm tròn luôn theo ô chính khi trích."""
+    return {k: v for k, v in spec.items() if k not in ("raw_format", "rounding")}
 
 
 def spec_reproduces(
