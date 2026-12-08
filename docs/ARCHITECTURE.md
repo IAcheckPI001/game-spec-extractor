@@ -1,6 +1,8 @@
 # Kiến trúc hệ thống
 
-> Cập nhật lần cuối: 2026-12-07 · Trạng thái: **Thiết kế và khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
+> Cập nhật lần cuối: 2026-12-08 · Trạng thái: **Thiết kế và khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
+
+Hai thiết lập runtime dùng cột JSON hiện có. `organizations.settings.learning_enabled` quyết định việc học từ review của tổ chức, mặc định true cho dữ liệu cũ. `screen_templates.settings.k/n` lưu ngưỡng của template dùng chung. Hai endpoint cập nhật các khóa JSON ngay trong SQLite để bảo toàn các thiết lập khác. [ADR-032](DECISIONS.md#adr-032--cấu-hình-học-khi-dịch-vụ-đang-chạy)
 > Liên quan: [API.md](API.md) · [PIPELINE.md](PIPELINE.md) · [LABELS.md](LABELS.md) · [DECISIONS.md](DECISIONS.md)
 >
 > **Lưu trữ theo [ADR-011](DECISIONS.md):** SQLite (file `.db`, WAL) + thư mục ảnh cục bộ; **hoãn Redis, PostgreSQL, MinIO**. Hàng chờ là bảng `extraction_jobs` (bền), worker chạy trong cùng ứng dụng. Chuyển sang PostgreSQL/Redis/S3 khi cần nhiều máy hoặc tải cao (điều kiện ở ADR-011). Các sơ đồ dưới đây: cột `postgres` = SQLite; `redis`/`enqueue`/`pop` = `INSERT status='queued'` và worker claim nguyên tử.

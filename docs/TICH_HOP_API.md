@@ -1,0 +1,169 @@
+# SpecSnap API v1 · Hướng dẫn tích hợp cho backend
+
+Cập nhật lần cuối ngày 08/12/2026.
+
+Một ảnh tương ứng với một công việc xử lý (`job`). Backend gửi ảnh để nhận `id`, dùng `id` để lấy hai số máy đọc, rồi gửi xác nhận hoặc số người dùng đã sửa. Giá trị để ghi vào hệ thống nghiệp vụ sau khi duyệt là **`result.in` và `result.out`**.
+
+## Kết nối
+
+Ví dụ dùng Bash và cURL. Biến `BASE` là địa chỉ SpecSnap nhìn từ backend. Trên host chạy SpecSnap, đặt `BASE=http://127.0.0.1:8000`. Backend ở container riêng hoặc máy khác cần địa chỉ do quản trị viên cung cấp. Quản trị viên cấp API key có ba scope `extractions:write`, `extractions:read`, `reviews:write`. Nạp key vào biến môi trường `SPECSNAP_API_KEY` của backend. Giao diện trình duyệt gọi backend của khách hàng.
+
+Các ví dụ cùng dùng một job minh họa. Phản hồi ở bước 2 và 3 trích các trường cần cho tích hợp. Client nên đọc theo tên trường để tương thích khi API bổ sung thông tin.
+
+## 1. Gửi ảnh
+
+**`POST /v1/extractions`** · `multipart/form-data` · scope `extractions:write`
+
+| Trường form | Giá trị |
+|---|---|
+| `file` | Bắt buộc. Nội dung file JPEG, PNG, WebP hoặc HEIC. Giới hạn mặc định 15 MiB. |
+| `machine_id` | Tùy chọn. Mã máy trong hệ thống của khách. |
+| `label` | Tùy chọn. Gợi ý loại màn hình nếu đã biết. |
+| `metadata` | Tùy chọn. Chuỗi chứa một JSON object, tối đa 4 KB. |
+| `wait` | Tùy chọn. Số giây chờ, từ 0 đến 30. Mặc định 0. |
+
+```bash
+BASE=http://127.0.0.1:8000
+curl -sS "$BASE/v1/extractions" \
+  -H "Authorization: Bearer $SPECSNAP_API_KEY" \
+  -H "Idempotency-Key: M01-20261208-0001" \
+  -F "file=@./man-hinh.jpg" \
+  -F "machine_id=M01" \
+  -F 'metadata={"ca":"sang"}' \
+  -F "wait=0"
+```
+
+Phản hồi **HTTP 202**:
+
+```json
+{
+  "id": "ext_01M9ABM7RVJZGQ0P62G2M3CXZ2",
+  "object": "extraction",
+  "status": "queued",
+  "label": null,
+  "created_at": "2026-12-08T08:16:53Z"
+}
+```
+
+Lưu `id` cùng bản ghi nghiệp vụ. Tạo một `Idempotency-Key` riêng cho mỗi lượt upload mới. Nếu timeout khi gửi ảnh, gửi lại cùng key, file, nhãn và mã máy để nhận lại job trong cửa sổ 24 giờ. API có thể trả **200** cùng job chi tiết khi dùng lại key hoặc khi job kết thúc trong thời gian `wait`.
+
+## 2. Lấy kết quả và hiển thị hai số
+
+**`GET /v1/extractions/{id}`** · scope `extractions:read`. Request chỉ cần ID trong URL và header xác thực.
+
+```bash
+JOB_ID=ext_01M9ABM7RVJZGQ0P62G2M3CXZ2
+curl -sS "$BASE/v1/extractions/$JOB_ID" \
+  -H "Authorization: Bearer $SPECSNAP_API_KEY"
+```
+
+Phản hồi **HTTP 200**, các trường chính sau khi worker xử lý xong:
+
+```json
+{
+  "id": "ext_01M9ABM7RVJZGQ0P62G2M3CXZ2",
+  "status": "completed",
+  "decision": "needs_review",
+  "screen": {"confirmation_required": true, "template_status": "learning"},
+  "fields": {
+    "in": {"raw": "6980.00", "value": 6980, "status": "needs_review"},
+    "out": {"raw": "4684.10", "value": 4684, "status": "needs_review"}
+  },
+  "review": {"status": "pending", "values": null},
+  "result": null
+}
+```
+
+| Kết quả | Backend thực hiện |
+|---|---|
+| `status = queued` hoặc `processing` | Chờ khoảng 2 giây rồi gọi lại GET cùng ID. |
+| `status = completed`, `screen.confirmation_required = true` | Hiển thị ảnh cùng `fields.in.value` và `fields.out.value`. Nếu một giá trị là `null`, để ô trống cho người dùng nhập. Số 0 là giá trị hợp lệ. |
+| `decision = rejected` | Xem `reject_reasons` để hướng dẫn người dùng gửi ảnh khác. |
+| `status = failed` hoặc `canceled` | Dừng polling. Với job lỗi, đọc `error`. |
+| `review.status = done` | Đọc hai số đã chốt từ `result`. |
+
+Ảnh gốc có thể lấy bằng `GET /v1/extractions/{id}/artifacts/original` với cùng header. API trả nội dung ảnh trực tiếp. `410 artifact_expired` nghĩa là ảnh đã hết thời hạn lưu.
+
+## 3. Xác nhận hoặc sửa IN/OUT
+
+**`POST /v1/extractions/{id}/review`** · `application/json` · scope `reviews:write`. Gửi sau khi job có `status = completed`. Mỗi hành động của người dùng chọn một trong hai payload dưới đây.
+
+### Người dùng xác nhận đúng cả hai số
+
+```bash
+curl -sS "$BASE/v1/extractions/$JOB_ID/review" \
+  -H "Authorization: Bearer $SPECSNAP_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"confirmed":true,"reviewer":"nv.an"}'
+```
+
+Phản hồi **HTTP 200**, ví dụ khi review củng cố template đang dùng:
+
+```json
+{
+  "id": "ext_01M9ABM7RVJZGQ0P62G2M3CXZ2",
+  "decision": "needs_review",
+  "screen": {"confirmation_required": false},
+  "review": {"status": "done", "values": {"in": 6980, "out": 4684}, "reviewer": "nv.an"},
+  "result": {"in": 6980, "out": 4684, "source": "human"},
+  "learning": {"outcome": "reinforced", "template_id": "tpl_demo", "template_status": "learning"}
+}
+```
+
+### Người dùng sửa OUT thành 4689
+
+Gửi đủ hai số không âm. `reviewer` và `note` là tùy chọn. Dùng payload này cả khi máy đọc thiếu một số.
+
+```bash
+curl -sS "$BASE/v1/extractions/$JOB_ID/review" \
+  -H "Authorization: Bearer $SPECSNAP_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"values":{"in":6980,"out":4689},"reviewer":"nv.an","note":"Da doi chieu anh goc"}'
+```
+
+Phản hồi **HTTP 200**, ví dụ khi OCR chưa tìm được ô chứa số mới:
+
+```json
+{
+  "id": "ext_01M9ABM7RVJZGQ0P62G2M3CXZ2",
+  "screen": {"confirmation_required": false},
+  "review": {"status": "done", "values": {"in": 6980, "out": 4689}, "reviewer": "nv.an"},
+  "result": {"in": 6980, "out": 4689, "source": "human"},
+  "learning": {"outcome": "unlocalized", "template_id": "tpl_demo", "template_status": "learning", "reason": "value_not_read_by_ocr"}
+}
+```
+
+**Ghi nhận hoàn tất khi `review.status = done`**. `decision` mô tả đánh giá của máy nên có thể vẫn là `needs_review`. `learning.outcome` mô tả việc học từ review. Ví dụ `reinforced` là củng cố template, `learned` là học quy tắc, và `learning_disabled` là tổ chức đang tắt học. Các trường hợp này đều có thể đã lưu thành công số người dùng xác nhận.
+
+Nếu mất kết nối sau khi gửi review, **GET lại job và đối chiếu `review.status` cùng `result`** trước khi gửi lại. Gửi lại cùng review có thể tăng bộ đếm thêm một lượt.
+
+## Cấu hình học cho quản trị viên
+
+Hai API dưới đây có trong bản phát hành bổ sung cấu hình learning. Bộ phận vận hành xác nhận phiên bản đã triển khai trước khi cấp quyền sử dụng.
+
+| Thao tác | Request JSON | Phản hồi 200 mẫu |
+|---|---|---|
+| `PATCH /v1/admin/learning`, scope `admin` | `{"enabled":false}` hoặc `{"enabled":true}` | `{"org_id":"org_demo","enabled":false}` |
+| `PUT /v1/admin/templates/{id}/settings`, scope `templates:configure` | `{"k":3,"n":5}` | `{"template_id":"tpl_demo","k":3,"n":5}` |
+
+Công tắc áp dụng theo tổ chức của API key, mặc định bật. Khi tắt, dịch vụ tiếp tục trích số bằng template hiện có và lưu kết quả người dùng duyệt. Bật lại sẽ học từ các review tiếp theo.
+
+Ngưỡng áp dụng cho một template dùng chung. Hai số nguyên thỏa `1 ≤ k ≤ n ≤ 50`, mặc định 5/5. Với 3/5, template đang `learning` cần đủ 5 lượt trong cửa sổ, trong đó ít nhất 3 lượt xác nhận đúng. Việc xét diễn ra ở lần củng cố tiếp theo. Đổi ngưỡng giữ lịch sử và trạng thái hiện tại. Trạng thái template `auto` hiện vẫn yêu cầu người duyệt kết quả ảnh mới.
+
+## Xử lý lỗi
+
+| HTTP | Cách xử lý |
+|---|---|
+| 400 | Đọc `error.code`, `error.param` và `error.message`. Kiểm tra file, form hoặc hai giá trị review. |
+| 401 / 403 | Kiểm tra Bearer token hoặc scope của key. |
+| 404 | Kiểm tra job ID và tổ chức của key. |
+| 409 | `invalid_state`: kiểm tra trạng thái job. `idempotency_conflict`: một khóa upload đã dùng cho nội dung khác. |
+| 413 / 429 | Giảm kích thước ảnh khi gặp 413. Với 429, chờ số giây trong header `Retry-After`. |
+
+Ví dụ khi thiếu header xác thực:
+
+```json
+{"error":{"type":"authentication_error","code":"invalid_api_key","message":"Thiếu hoặc sai header Authorization: Bearer <key>","param":null}}
+```
+
+Lưu header `X-Request-Id` và `job_id` để đối soát khi báo lỗi cho đội vận hành.

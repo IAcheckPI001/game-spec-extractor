@@ -1,9 +1,11 @@
 # Luồng xử lý trích xuất (pipeline)
 
-> Cập nhật lần cuối: 2026-12-07 · Trạng thái: **Thiết kế + pipeline v1 đã chạy một phần** (xem §0 Hiện trạng)
+> Cập nhật lần cuối: 2026-12-08 · Trạng thái: **Thiết kế + pipeline v1 đã chạy một phần** (xem §0 Hiện trạng)
 > Liên quan: [LABELS.md](LABELS.md) (template/cấu hình theo loại màn hình) · [API.md](API.md#field) (định dạng kết quả) · [ADR-010](DECISIONS.md) (nhận dạng loại màn hình + học mẫu)
 
 ## 0. Hiện trạng code (pipeline v1, 2026-12-04)
+
+Review đọc công tắc học của tổ chức trong transaction lưu đáp án. Khi tắt, API trả `learning_disabled`, vẫn chốt `result.source = human` và loại đáp án đó khỏi lịch sử phân biệt ô. Khi bật, bộ học chạy theo ngưỡng k/n của template tại lần củng cố. [Cấu hình](API.md#58-quản-trị)
 
 Các mục §1–§6 là **thiết kế đích**. Code hiện tại (`src/specsnap/pipeline/run.py`) mới làm một phần; bảng dưới là nguồn đúng về những gì đang chạy.
 

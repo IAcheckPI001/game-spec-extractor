@@ -19,6 +19,7 @@ from specsnap.core.ids import new_id
 from specsnap.db.models import (
     ExtractionJob,
     ExtractionResult,
+    Organization,
     ScreenTemplate,
     TemplateSample,
     TemplateVersion,
@@ -543,6 +544,13 @@ async def learn_from_review(
     `cells`: ô người dùng chọn cho từng trường (đã qua `check_cells`) — chỉ định vị trong ô đó.
     Học hai phía: rule OCR (ADR-016/017/018) rồi bộ nhớ Vision theo tên dòng (ADR-019).
     """
+    org_settings = await session.scalar(
+        select(Organization.settings).where(Organization.id == job.org_id)
+    )
+    if org_settings is not None and org_settings.get("learning_enabled", True) is False:
+        # A later review may replace an earlier human result used by prior_examples.
+        result.screen_group_key = None
+        return _outcome("learning_disabled")
     result.screen_group_key = screen_group_key(line["text"] for line in result.text_lines or [])
     out = await _learn_ocr(session, job, result, values, kind, cells)
     vision = await _learn_vision(session, job, result, values, out)

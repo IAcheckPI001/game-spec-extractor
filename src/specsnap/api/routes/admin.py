@@ -3,18 +3,19 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
-from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specsnap.api.deps import Auth, get_session, require_scope
-from specsnap.api.errors import invalid_param, not_found
+from specsnap.api.errors import ApiError, invalid_param, not_found
 from specsnap.api.serialize import iso
 from specsnap.core.config import Settings
 from specsnap.core.ids import new_id
-from specsnap.core.security import SCOPES, generate_api_key, hash_api_key
+from specsnap.core.security import SCOPES, TEMPLATE_SETTINGS_SCOPE, generate_api_key, hash_api_key
 from specsnap.db.base import utcnow
-from specsnap.db.models import ApiKey, ScreenTemplate
+from specsnap.db.models import ApiKey, Organization, ScreenTemplate
+from specsnap.learning.service import KEEP_OUTCOMES
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
 
@@ -74,6 +75,10 @@ async def create_api_key(
     auth: Auth = Depends(require_scope("admin")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
+    if TEMPLATE_SETTINGS_SCOPE in body.scopes:
+        raise ApiError(
+            403, "permission_error", "insufficient_scope", "Cấp templates:configure qua CLI"
+        )
     record, full = await create_key_record(session, request.app.state.settings, auth.org_id, body)
     return {**_public(record), "key": full}
 
@@ -125,6 +130,61 @@ async def list_templates(
             }
         )
     return {"object": "list", "data": data, "has_more": False}
+
+
+class TemplateThreshold(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    k: int = Field(ge=1, le=KEEP_OUTCOMES)
+    n: int = Field(ge=1, le=KEEP_OUTCOMES)
+
+
+@router.put("/templates/{template_id}/settings")
+async def set_template_threshold(
+    template_id: str,
+    body: TemplateThreshold,
+    auth: Auth = Depends(require_scope(TEMPLATE_SETTINGS_SCOPE)),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    if body.k > body.n:
+        raise invalid_param("k phải nhỏ hơn hoặc bằng n", "k")
+    template = await session.scalar(
+        update(ScreenTemplate)
+        .where(ScreenTemplate.id == template_id)
+        .values(settings=func.json_set(ScreenTemplate.settings, "$.k", body.k, "$.n", body.n))
+        .returning(ScreenTemplate.id)
+    )
+    if template is None:
+        raise not_found("Không tìm thấy template")
+    await session.commit()
+    return {"template_id": template, "k": body.k, "n": body.n}
+
+
+class LearningSwitch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    enabled: bool
+
+
+@router.patch("/learning")
+async def set_learning_enabled(
+    body: LearningSwitch,
+    auth: Auth = Depends(require_scope("admin")),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    await session.execute(
+        update(Organization)
+        .where(Organization.id == auth.org_id)
+        .values(
+            settings=func.json_set(
+                Organization.settings,
+                "$.learning_enabled",
+                func.json("true" if body.enabled else "false"),
+            )
+        )
+    )
+    await session.commit()
+    return {"org_id": auth.org_id, "enabled": body.enabled}
 
 
 @router.delete("/api-keys/{key_id}")

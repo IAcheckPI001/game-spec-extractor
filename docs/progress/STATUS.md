@@ -1,6 +1,6 @@
 # Trạng thái dự án
 
-> Cập nhật lần cuối: 2026-12-08 bởi codex (tư vấn triển khai Docker)
+> Cập nhật lần cuối: 2026-12-08 bởi codex (chuẩn bị bản cập nhật goscan trên nhánh deploy).
 > File này **ghi đè** — luôn phản ánh hiện tại. Lịch sử nằm trong [log/](log/).
 
 ## Giai đoạn hiện tại
@@ -18,6 +18,8 @@
 | Hiển thị usage và từng lần gọi Vision trong /ui | codex | 2026-12-07 | API đọc theo quyền sở hữu job, giao diện và kiểm thử. |
 
 ## Tiếp theo (theo thứ tự ưu tiên)
+
+Hai API cấu hình vòng học đã qua kiểm thử local và chờ phát hành lên goscan. Khi cập nhật, kiểm tra OpenAPI và cấp quyền cấu hình template cho quản trị viên hệ thống qua CLI. [Nhật ký](log/2026-12-08-codex-learning-settings-api.md) · [Tài liệu gửi khách hàng](../TICH_HOP_API.md)
 
 **Kiểm duyệt vòng học (replay hai lượt).** Lượt 2 đưa lại chính các ảnh đã có đáp án, sau khi đã học hết.
 - DB eval: chỉ 120/192 ảnh đúng ở lượt 2. DB dev: 137/218.

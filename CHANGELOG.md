@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Added
+- Hai API quản trị đặt ngưỡng k/n cho template dùng chung và bật/tắt học từ review theo tổ chức. Review khi tắt vẫn lưu đủ IN/OUT. [Hướng dẫn tích hợp](docs/TICH_HOP_API.md)
 - Màn keno (và mọi màn chỉ đọc bằng Vision của template): khi Vision không trả được IN/OUT vì không đọc được nhãn dòng, số được đề xuất theo vị trí trong cột đã học từ review (vd số thứ 1 / thứ 2 của cột MASTER), quy đổi theo cách làm tròn đã học. Chỉ dùng sau ≥ 2 mẫu có nhãn xác nhận cùng vị trí; đánh dấu `vision_position_memory`; vẫn cần xác nhận. Nhánh này giờ luôn đọc thêm mọi dòng bằng Vision (+1 lần gọi Vision mỗi ảnh). [ADR-031](docs/DECISIONS.md)
 - `/ui` hiển thị cờ gọi Vision, token vào/ra và thời gian xử lý của từng job. Mở **Chi tiết job** để xem các lần gửi, gồm retry, timeout và yêu cầu đang chờ. API trả tổng trong `usage`, hỗ trợ `include_vision_calls=true` khi lấy một job. [API](docs/API.md)
 - Màn hình mà OCR không đọc được số (VD keno) hoặc không phân định được ô, và không khớp template nào, giờ vẫn được nhớ sau review nếu Vision đọc đúng cả IN và OUT ở dòng có tên. Ảnh sau cùng loại rơi về Vision tổng quát sẽ được đề xuất theo tên dòng, đơn vị và cách làm tròn đã học (`vision_row_memory`), vẫn cần xác nhận. `learning.vision` của review có thêm giá trị `vision_only:learned|narrowed|reset` và `kept`. [ADR-030](docs/DECISIONS.md)

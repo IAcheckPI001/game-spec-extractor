@@ -1,6 +1,6 @@
 # Nhật ký quyết định (ADR)
 
-> Cập nhật lần cuối: 2026-12-07
+> Cập nhật lần cuối: 2026-12-08
 
 > Append-only: không sửa nội dung ADR đã `Accepted`; muốn thay đổi → tạo ADR mới với `Thay thế: ADR-xxx` và đổi trạng thái ADR cũ thành `Superseded`.
 > Mẫu: [templates/adr.md](templates/adr.md)
@@ -38,8 +38,17 @@
 | ADR-029 | Luật đa ô: một đại lượng in ở hai dòng có nhãn hoặc khác đơn vị được học làm cặp ô | Accepted | 2026-12-07 |
 | ADR-030 | Tách học nhận dạng màn hình khỏi học vị trí ô: template chỉ-Vision khi OCR không học được rule | Accepted | 2026-12-07 |
 | ADR-031 | Bộ nhớ vị trí trong cột cho nhánh Vision của template (keno) khi Vision không đọc được nhãn dòng | Accepted | 2026-12-07 |
+| ADR-032 | Cấu hình học khi dịch vụ đang chạy | Accepted | 2026-12-08 |
 
 ---
+
+## ADR-032 — Cấu hình học khi dịch vụ đang chạy
+
+- **Trạng thái**: Accepted · 2026-12-08.
+- **Bối cảnh**: khách hàng cần tạm dừng học nhưng vẫn duyệt được IN/OUT. Ngưỡng xác nhận nằm trong template dùng chung giữa các tổ chức theo ADR-010.
+- **Quyết định**: scope `admin` đặt công tắc của tổ chức sở hữu key. Cấu hình thiếu được hiểu là bật. Khi tắt, review vẫn lưu đáp án, bỏ qua học OCR/Vision và bỏ khóa nhóm dùng đối chiếu đáp án hiện tại. Review mới sau khi bật được học theo quy trình bình thường. Scope riêng `templates:configure` cấp qua CLI cho phép chỉnh ngưỡng dùng chung, với cửa sổ tối đa 50 lượt theo lịch sử đang lưu. Thay đổi ngưỡng có hiệu lực ở lượt củng cố kế tiếp.
+- **Phương án đã cân nhắc**: ngưỡng riêng theo khách hàng cần tách lịch sử và trạng thái template. Cấp quyền chỉnh ngưỡng chung cho mọi admin tổ chức sẽ cho phép một khách đổi chính sách của khách khác.
+- **Hệ quả**: tận dụng hai cột JSON hiện có, giữ mặc định 5/5 và dữ liệu cũ. Tự duyệt thật vẫn theo tiêu chí ADR-019. Replay giữ đáp án để đánh giá nhưng bỏ bước học với review đánh dấu tắt.
 
 ## ADR-031 — Bộ nhớ vị trí trong cột cho nhánh Vision của template
 

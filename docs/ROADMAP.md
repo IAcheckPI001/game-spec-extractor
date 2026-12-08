@@ -1,6 +1,6 @@
 # Lộ trình triển khai
 
-> Cập nhật lần cuối: 2026-12-07
+> Cập nhật lần cuối: 2026-12-08
 > Chi tiết kỹ thuật đã tách sang [ARCHITECTURE.md](ARCHITECTURE.md), [API.md](API.md), [PIPELINE.md](PIPELINE.md), [LABELS.md](LABELS.md). File này chỉ giữ **mục tiêu, tiêu chí, checklist giai đoạn, rủi ro**. Tick checkbox khi hoàn thành và ghi nhật ký phiên.
 
 ## 1. Mục tiêu
@@ -77,7 +77,8 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [x] Tìm lịch sử theo nhóm màn hình trước khi giới hạn 120 ảnh. Replay với 121 ảnh B giữa A1 và A2 xác minh A3 trích đúng cả hai số trước review. [ADR-023](DECISIONS.md)
 - [ ] Thử bộ nhớ tên dòng Vision cho nhóm ảnh chưa có template OCR. Đo gợi ý trước review trên ảnh từ máy/phiên chụp khác, rồi thử OCR lại vùng chứa số để kiểm chứng. [Kết quả thử nghiệm cục bộ](progress/log/2026-12-07-codex-numeric-review-learning.md)
 - [ ] Rule tổng quát hơn `positional` (gãy khi khung cắt khác — điểm nghẽn chính sau ADR-018 theo replay)
-- [ ] Vòng đời `learning` → `auto` → `relearning` (`n`, `k` đã có, mặc định 5/5; **còn**: `audit_rate` lấy mẫu kiểm tra, `auto` thực sự `accepted` — chờ chấm tin cậy, `/admin/templates/{id}/settings`)
+- [x] API cấu hình ngưỡng k/n của template và công tắc học theo tổ chức, kèm [hướng dẫn tích hợp](TICH_HOP_API.md).
+- [ ] Vòng đời `learning` → `auto` → `relearning`: còn lấy mẫu kiểm tra và duyệt ảnh thật sau khi đạt tiêu chí chấm tin cậy.
 - [x] Hồi quy không dùng LLM trên mọi mẫu confirmed/corrected; trượt thì không sửa template cũ (từ ADR-018: học template riêng)
 - [ ] Phân tích lý do sai bằng Vision LLM + xử lý lại — **xử lý lại cùng ảnh đã xong** (`revision + 1`, ADR-016); còn: phân tích bằng Vision, webhook `extraction.reprocessed`, xử lý lại job khác cùng loại
 - [ ] Metrics `template_correction_rate`, `unknown_screen_total`; cảnh báo drift

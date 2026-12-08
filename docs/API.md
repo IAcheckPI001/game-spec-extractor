@@ -1,6 +1,6 @@
 # Đặc tả API — v1
 
-> Cập nhật lần cuối: 2026-12-07 · Trạng thái: **Đã triển khai một phần**: `/v1/extractions` (tạo, xem, liệt kê, artifacts, hủy, review), `/v1/labels`, admin (API key, templates), `/ui`. Chưa có webhook. Kết quả hiện luôn `needs_review` (xem [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04))
+> Cập nhật lần cuối: 2026-12-08 · Hướng dẫn khách hàng: [Gửi ảnh, lấy kết quả và xác nhận IN/OUT](TICH_HOP_API.md). Bản hiện tại có API extraction, labels, quản lý key, cấu hình học và giao diện kiểm thử. Trạng thái pipeline ở [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04).
 > Mọi thay đổi endpoint/schema/mã lỗi phải sửa file này **trong cùng commit** với code.
 > Từ [ADR-010](DECISIONS.md): client chỉ cần gửi **ảnh**; hệ thống tự nhận dạng loại màn hình và học từ xác nhận của người dùng (mục 5.5).
 
@@ -21,7 +21,7 @@ Authorization: Bearer sk-live-AbCd...
 
 - Key `sk-live-*`: môi trường thật. Key `sk-test-*`: được dùng nhãn `draft`, không tính phí, có thể bị giới hạn chặt hơn.
 - Key chỉ hiển thị **một lần** khi tạo. Mất key → thu hồi và tạo key mới.
-- Scopes: `extractions:write`, `extractions:read`, `reviews:write`, `admin`.
+- Scopes: `extractions:write`, `extractions:read`, `reviews:write`, `admin`, `templates:configure`. Quyền cuối dành cho quản trị viên hệ thống thay đổi template dùng chung. Cấp qua CLI trên server.
 
 ## 3. Giới hạn tốc độ
 
@@ -139,6 +139,7 @@ Response: `Extraction` đã cập nhật (`result.source = "human"`, `review.sta
 | `learning.outcome` | Nghĩa |
 |---|---|
 | `reinforced` | Xác nhận đúng, mẫu được củng cố (tính vào `n` lần) |
+| `learning_disabled` | Review đã lưu kết quả cuối của người dùng. Tổ chức tạm dừng học nên lượt này được bỏ qua ở bộ học OCR, Vision, bộ đếm và lịch sử đối chiếu. |
 | `learned` | Số sửa được định vị trên ảnh, hệ thống đã tạo/cập nhật template. `reason` cho biết trường hợp đặc biệt ([ADR-018](DECISIONS.md)): `forked_from_seed:<nhãn>` (job dùng seed: tách template học riêng, seed không đổi), `split_after_conflict:<template_id>` (rule mới mâu thuẫn mẫu cũ của template đã dùng: học template riêng, template cũ giữ nguyên + mẫu `conflict`), `merged_into_similar` (thêm phiên bản cho template học gần giống thay vì tạo mới), `rounding:<trường>=<cách>` (sửa chỉ khác cách làm tròn, VD `11921.95 → 11921`: template học thêm phiên bản, seed ghi lớp đè `settings.overrides`; không tạo template — [ADR-020](DECISIONS.md)) |
 | `linked` | Một template **sẵn có** trích đúng từng số người dùng gửi (màn hình đã biết nhưng không được nhận ra): mẫu được gắn vào template đó (cộng dấu vân tay), job xử lý lại theo template đó; không tạo template mới ([ADR-018](DECISIONS.md)) |
 | `rounding_conflict` | Số sửa chỉ khác **cách làm tròn** nhưng trái cách template đã chốt (YAML / rule học trước) hoặc trượt hồi quy chặt → không sửa rule, mẫu `conflict` ([ADR-020](DECISIONS.md)); `reason = rounding:<trường>` hoặc `rounding_regression` |
@@ -163,7 +164,7 @@ Một số giá trị khác của `learning.vision` ([ADR-030](DECISIONS.md)):
 
 > Sau `learned` hoặc `linked`, hệ thống có thể áp quy tắc mới lên `text_lines` của chính job. Khi cả hai số tái tạo đúng đáp án, `revision` tăng một, `fields` và check `reprocessed` ghi nhận lần xử lý lại, `learning.reprocessed = true`. Review vẫn hoàn tất với `screen.confirmation_required = false`. [ADR-022](DECISIONS.md)
 >
-> **Trạng thái cài đặt (v1)**: đã có định vị ngược, suy ra rule (`row_anchor`/`positional`, dollar/cent), kiểm tra hồi quy, đếm `learning → auto`. **Chưa có**: webhook `extraction.reprocessed`, lấy mẫu kiểm tra 5–10% ở `auto`, và `auto` **chưa** làm job được `accepted` — chấm tin cậy v1 mới chạy bóng ([ADR-019](DECISIONS.md)): check `confidence_shadow` (`passed` = hai nguồn đồng thuận, `detail` có luật đạt và "lẽ ra tự duyệt"), quyết định không đổi. `GET /v1/admin/templates` đã có; `/samples` và `/settings` chưa.
+> **Trạng thái cài đặt (v1)**: đã có định vị ngược, suy ra rule, kiểm tra hồi quy, đếm `learning → auto` và chỉnh ngưỡng k/n. Chấm tin cậy chạy bóng theo [ADR-019](DECISIONS.md). Webhook, lấy mẫu kiểm tra, duyệt thật và endpoint danh sách samples còn nằm trong lộ trình.
 
 
 ### 5.6. `GET /v1/extractions/{id}/artifacts/{name}`
@@ -186,7 +187,7 @@ Danh sách nhãn đang `active` (key test thấy cả `draft`). Với [ADR-010](
 }
 ```
 
-### 5.8. Admin (scope `admin`)
+### 5.8. Quản trị
 
 | Endpoint | Mô tả |
 |---|---|
@@ -195,9 +196,16 @@ Danh sách nhãn đang `active` (key test thấy cả `draft`). Với [ADR-010](
 | `DELETE /v1/admin/api-keys/{id}` | Thu hồi |
 | `GET /v1/admin/templates` | Liệt kê template màn hình: `status` (`learning`/`auto`/`relearning`), `confirmed_correct`/`window`, tỉ lệ sửa, `rounding` đang suy ra |
 | `GET /v1/admin/templates/{id}/samples` | Mẫu đã xác nhận của template (kèm `unlocalized`, `conflict`) |
-| `PUT /v1/admin/templates/{id}/settings` | Chỉnh `n`, `k`, tỉ lệ lấy mẫu kiểm tra (`audit_rate`), tắt `auto` thủ công |
+| `PUT /v1/admin/templates/{id}/settings` | Scope `templates:configure`. Gửi đủ hai số nguyên `{"k":3,"n":5}`, trả 200 `{"template_id":"tpl_demo","k":3,"n":5}`. |
+| `PATCH /v1/admin/learning` | Scope `admin`. Gửi `{"enabled":false}` hoặc `{"enabled":true}`, trả 200 `{"org_id":"org_demo","enabled":false}` tương ứng. Tổ chức lấy từ key. |
 | `PUT /v1/admin/labels/{label}` | Tải profile mới (YAML/JSON) → tạo version mới ở `draft` |
 | `POST /v1/admin/labels/{label}/versions/{v}/activate` | Kích hoạt version |
+
+Hai API cấu hình chỉ nhận đúng các trường và kiểu JSON ở §5.8. Ràng buộc `1 ≤ k ≤ n ≤ 50`. Một thay đổi ngưỡng chỉ xét lên `auto` từ lần củng cố hợp lệ kế tiếp, dùng lịch sử sẵn có. Một tổ chức mới mặc định bật học. Tắt học vẫn lưu review và giữ template phục vụ ảnh tiếp theo. Bật lại áp dụng cho review tiếp theo. Thay đổi hiệu lực khi ghi thành công. Cả hai API trả 400 khi sai payload, 401 khi key không hợp lệ, 403 khi thiếu quyền. ID template không tồn tại trả 404. Các scope quản trị dùng `admin` trừ API ngưỡng dùng `templates:configure`. API tạo key qua HTTP trả 403 nếu yêu cầu cấp scope đặc biệt này. Ví dụ lệnh CLI cho người vận hành:
+
+```bash
+python -m specsnap.cli create-key --name template-operator --env live --scopes admin,templates:configure
+```
 
 ## 6. Schema
 

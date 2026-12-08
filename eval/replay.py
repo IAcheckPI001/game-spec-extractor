@@ -69,8 +69,10 @@ def load_from_db(path: str) -> list[dict[str, Any]]:
     db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
     last_review: dict[str, Any] = {}
-    for rv in db.execute('SELECT job_id, "values" FROM reviews ORDER BY created_at'):
-        last_review[rv["job_id"]] = json.loads(rv["values"])
+    for rv in db.execute(
+        'SELECT job_id, "values", learning_outcome FROM reviews ORDER BY created_at, id'
+    ):
+        last_review[rv["job_id"]] = rv
     out: list[dict[str, Any]] = []
     for j in db.execute(
         "SELECT j.id, j.created_at, j.metadata, j.image_sha256, r.fields, r.checks, r.text_lines, "
@@ -101,7 +103,8 @@ def load_from_db(path: str) -> list[dict[str, Any]]:
                 "created_at": j["created_at"],
                 "filename": json.loads(j["metadata"] or "{}").get("filename"),
                 "text_lines": json.loads(j["text_lines"]),
-                "truth": last_review[j["id"]],
+                "truth": json.loads(last_review[j["id"]]["values"]),
+                "learning_enabled": last_review[j["id"]]["learning_outcome"] != "learning_disabled",
                 "image_sha256": j["image_sha256"],
                 "first_generic": matched is None and vision,
                 "first_source": j["profile_source"] if vision else None,
@@ -370,7 +373,10 @@ async def replay(
             }
             kind = "confirm" if all(v == "ok" for v in per.values()) else "correct"
             outcomes: list[str] = []
-            learning = await service.learn_from_review(s, job, res, truth, kind)
+            if rec.get("learning_enabled", True):
+                learning = await service.learn_from_review(s, job, res, truth, kind)
+            else:
+                learning = {"outcome": "learning_disabled"}
             outcomes.append(_tag(learning))
             res.final = {**truth, "source": "human"}
             await s.commit()

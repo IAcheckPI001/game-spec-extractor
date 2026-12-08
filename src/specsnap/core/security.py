@@ -5,7 +5,10 @@ import hmac
 import secrets
 
 PREFIX_LEN = 12  # "sk-live-AbCd"
-SCOPES = frozenset({"extractions:write", "extractions:read", "reviews:write", "admin"})
+TEMPLATE_SETTINGS_SCOPE = "templates:configure"
+SCOPES = frozenset(
+    {"extractions:write", "extractions:read", "reviews:write", "admin", TEMPLATE_SETTINGS_SCOPE}
+)
 
 
 def generate_api_key(env: str) -> tuple[str, str]:
