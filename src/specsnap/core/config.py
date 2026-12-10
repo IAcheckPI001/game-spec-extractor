@@ -1,8 +1,10 @@
 """Cấu hình dịch vụ, đọc từ biến môi trường `SPECSNAP_*` (docs/ARCHITECTURE.md §7)."""
 
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal, Self
+from urllib.parse import urlsplit
 
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +22,28 @@ class Settings(BaseSettings):
     retry_backoff_s: tuple[int, ...] = (10, 60)
     stuck_after_s: int = 300
     worker_poll_s: float = 0.5
+
+    webhook_url: str = ""
+    webhook_org_id: str = ""
+    webhook_secret: SecretStr | None = None
+    webhook_timeout_s: float = Field(10, gt=0)
+    webhook_poll_s: float = Field(1, gt=0)
+    webhook_retry_s: tuple[Annotated[int, Field(ge=0)], ...] = (10, 60, 300, 1800, 7200)
+
+    @model_validator(mode="after")
+    def validate_webhook(self) -> Self:
+        self.webhook_url = self.webhook_url.strip()
+        if self.webhook_url:
+            url = urlsplit(self.webhook_url)
+            if url.scheme not in ("http", "https") or not url.hostname:
+                raise ValueError("Invalid webhook URL")
+            if (
+                not self.webhook_org_id.strip()
+                or not self.webhook_secret
+                or len(self.webhook_secret.get_secret_value().strip()) < 32
+            ):
+                raise ValueError("Webhook requires org ID and secret of at least 32 characters")
+        return self
 
     backup_dir: Path = Path("backups")
     backup_keep: int = 14

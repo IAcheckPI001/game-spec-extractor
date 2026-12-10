@@ -12,12 +12,12 @@ import argparse
 import asyncio
 import sys
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from specsnap.api.routes.admin import CreateKeyBody, create_key_record
 from specsnap.core.config import Settings
 from specsnap.core.ids import new_id
-from specsnap.db.models import Organization
+from specsnap.db.models import Organization, WebhookDelivery
 from specsnap.db.session import create_engine, create_session_factory
 
 
@@ -141,6 +141,34 @@ async def _relearn_rounding(args: argparse.Namespace) -> None:
         await engine.dispose()
 
 
+async def _webhooks(args: argparse.Namespace) -> None:
+    engine = create_engine(Settings())
+    try:
+        async with create_session_factory(engine)() as session:
+            counts = await session.execute(
+                select(WebhookDelivery.status, func.count()).group_by(WebhookDelivery.status)
+            )
+            print("Counts", {status: count for status, count in counts})
+            rows = await session.scalars(
+                select(WebhookDelivery)
+                .where(WebhookDelivery.status == args.status)
+                .order_by(WebhookDelivery.last_attempt_at.desc())
+                .limit(args.limit)
+            )
+            for row in rows:
+                print(
+                    row.id,
+                    row.job_id,
+                    row.event,
+                    row.attempts,
+                    row.next_attempt_at,
+                    row.last_status_code,
+                    row.last_error,
+                )
+    finally:
+        await engine.dispose()
+
+
 def main() -> None:
     # Console Windows mặc định cp1252 không in được tiếng Việt.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
@@ -167,7 +195,13 @@ def main() -> None:
         "relearn-rounding", help="Học lại cách làm tròn từ mẫu đã có (ADR-020, mặc định chạy thử)"
     )
     r.add_argument("--apply", action="store_true", help="Thực hiện thay vì chỉ in kế hoạch")
+    w = sub.add_parser("webhooks", help="Inspect webhook deliveries")
+    w.add_argument("--status", choices=["pending", "delivered", "exhausted"], default="exhausted")
+    w.add_argument("--limit", type=int, default=50)
     args = parser.parse_args()
+    if args.command == "webhooks":
+        asyncio.run(_webhooks(args))
+        return
     if args.command == "create-key":
         asyncio.run(_create_key(args))
     elif args.command == "consolidate-templates":

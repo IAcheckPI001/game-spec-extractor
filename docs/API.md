@@ -1,6 +1,6 @@
 # Đặc tả API — v1
 
-> Cập nhật lần cuối: 2026-12-08 · Đã đối chiếu Responses của Swagger với API v1. Hướng dẫn khách hàng: [Gửi ảnh, lấy kết quả và xác nhận IN/OUT](TICH_HOP_API.md). Bản hiện tại có API extraction, labels, quản lý key, cấu hình học và giao diện kiểm thử. Trạng thái pipeline ở [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04).
+> Cập nhật lần cuối: 2026-12-10 · Đã đối chiếu Responses của Swagger với API v1. Hướng dẫn khách hàng: [Gửi ảnh, lấy kết quả và xác nhận IN/OUT](TICH_HOP_API.md). Bản hiện tại có API extraction, labels, quản lý key, cấu hình học và giao diện kiểm thử. Trạng thái pipeline ở [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04).
 > Mọi thay đổi endpoint/schema/mã lỗi phải sửa file này **trong cùng commit** với code.
 > Từ [ADR-010](DECISIONS.md): client chỉ cần gửi **ảnh**; hệ thống tự nhận dạng loại màn hình và học từ xác nhận của người dùng (mục 5.5).
 
@@ -58,7 +58,7 @@ Scope: `extractions:write`
 | `label` | | **Tùy chọn** — gợi ý nhãn, VD `keno`. Không gửi: hệ thống tự nhận dạng loại màn hình ([ADR-010](DECISIONS.md)). Có gửi mà không khớp màn hình → `label_mismatch` |
 | `machine_id` | | Mã máy do web khách hàng quản lý (dịch vụ không đọc từ ảnh) |
 | `metadata` | | JSON string ≤ 4 KB, trả lại nguyên vẹn |
-| `webhook_url` | | Ghi đè webhook mặc định của tổ chức |
+| `webhook_url` | | Tiếp nhận để tương thích. Server cấu hình địa chỉ GoScan. |
 | `wait` | | Số giây tối đa (0–30) chờ kết quả đồng bộ; mặc định `0` |
 
 **Response** `202 Accepted` (hoặc `200 OK` nếu `wait` và đã xong kịp):
@@ -170,7 +170,7 @@ Một số giá trị khác của `learning.vision` ([ADR-030](DECISIONS.md)):
 
 > Sau `learned` hoặc `linked`, hệ thống có thể áp quy tắc mới lên `text_lines` của chính job. Khi cả hai số tái tạo đúng đáp án, `revision` tăng một, `fields` và check `reprocessed` ghi nhận lần xử lý lại, `learning.reprocessed = true`. Review vẫn hoàn tất với `screen.confirmation_required = false`. [ADR-022](DECISIONS.md)
 >
-> **Trạng thái cài đặt (v1)**: đã có định vị ngược, suy ra rule, kiểm tra hồi quy, đếm `learning → auto` và chỉnh ngưỡng k/n. Chấm tin cậy chạy bóng theo [ADR-019](DECISIONS.md). Webhook, lấy mẫu kiểm tra, duyệt thật và endpoint danh sách samples còn nằm trong lộ trình.
+> **Trạng thái cài đặt (v1)**: đã có định vị ngược, suy ra rule, kiểm tra hồi quy, đếm `learning → auto` và chỉnh ngưỡng k/n. Chấm tin cậy chạy bóng theo [ADR-019](DECISIONS.md). Lấy mẫu kiểm tra, duyệt thật và endpoint danh sách samples còn nằm trong lộ trình.
 
 
 ### 5.6. `GET /v1/extractions/{id}/artifacts/{name}`
@@ -286,18 +286,17 @@ Danh sách check: xem [PIPELINE.md — Bước 8](PIPELINE.md#bước-8--kiểm-
 
 ## 7. Webhook
 
-Gửi `POST` tới `webhook_url` khi job đổi sang `completed`, `failed` hoặc khi review xong.
+SpecSnap gửi POST đến một URL cấu hình phía server khi job của tổ chức GoScan dùng khóa live đã hoàn tất hoặc thất bại hẳn. Các lượt OCR đang thử lại, thao tác cancel và review không tạo sự kiện.
 
-```
+```http
 Content-Type: application/json
-SpecSnap-Event: extraction.completed        # extraction.completed | extraction.failed | extraction.reviewed | extraction.reprocessed
-SpecSnap-Signature: t=1733126404,v1=<hex HMAC-SHA256(secret, "{t}.{body}")>
+SpecSnap-Event: extraction.completed
+SpecSnap-Signature: t=<unix>,v1=<hex>
 ```
-Body: `{ "event": "extraction.completed", "data": { ...Extraction } }`
 
-- Client xác thực chữ ký, từ chối nếu `t` lệch > 5 phút.
-- Client trả `2xx` trong 10s. Nếu không: retry sau 10s, 1m, 5m, 30m, 2h (5 lần).
-- Có thể nhận trùng → xử lý idempotent theo `data.id` + `event`.
+Body JSON gồm `event` (`extraction.completed` hoặc `extraction.failed`) và `data` là Extraction đầy đủ như GET tại thời điểm gửi. Dùng `data.id` và `data.metadata.goscan_upload_id` để ghép upload. Client xác minh HMAC-SHA256 trên timestamp ASCII + dấu chấm + byte body gốc bằng phép so sánh thời gian hằng, từ chối khi timestamp lệch quá 300 giây. Sau khi lưu bền vững theo cặp `(data.id, event)`, trả 2xx trong 10 giây. Nếu nhận trùng thì trả lại 2xx. Các lần gửi lại có thể thấy dữ liệu review mới hơn.
+
+Timeout, lỗi mạng, redirect và mã ngoài 2xx dẫn đến thử lại sau 10 giây, 1 phút, 5 phút, 30 phút và 2 giờ. Khi hết lượt, đối soát bằng GET và CLI `webhooks`. Cấu hình và hướng dẫn vận hành ở [kế hoạch GoScan](KE_HOACH_WEBHOOK_GOSCAN.md).
 
 ## 8. Mã lỗi & lý do từ chối
 
@@ -373,7 +372,7 @@ Trang tĩnh nội bộ (`src/specsnap/ui/index.html`, bật/tắt bằng `SPECSN
 
 **Điều kiện để thấy luồng thật**: không có `label`, pipeline chỉ chạy thật khi `SPECSNAP_MATCH_SELECT=true` (ADR-015); thiếu cờ này mọi ảnh rơi về pipeline giả (ô IN/OUT trống, người dùng tự nhập). Ảnh lạ chỉ qua Vision LLM khi `SPECSNAP_ALLOW_EXTERNAL_LLM=true` và có `anthropic_api_key` (ADR-013): **ảnh rời khỏi máy chủ**, chỉ bật khi được phép (Q-005). Khuyến nghị tạo key riêng cho UI với `--rate 600`.
 
-**Hạn chế đã biết**: ảnh HEIC trình duyệt không hiển thị (UI báo, vẫn sửa số được); ảnh hết hạn lưu (`410`) hiện thông báo thay ảnh; chưa có `image_url`, webhook.
+**Hạn chế đã biết**: ảnh HEIC trình duyệt không hiển thị (UI báo, vẫn sửa số được); ảnh hết hạn lưu (`410`) hiện thông báo thay ảnh; chưa có `image_url`.
 
 ## 10. Phiên bản API
 

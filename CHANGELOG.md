@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Webhook GoScan có chữ ký cho job live của tổ chức chỉ định, outbox SQLite, CLI theo dõi và migration 0006. Worker xử lý lỗi lưu theo lượt và bảo vệ kết quả khi một lượt cũ kết thúc muộn.
+
 - Swagger hiển thị schema phản hồi thành công và lỗi của từng API, gồm biên nhận upload, kết quả review, phân trang và định dạng ảnh gốc.
 
 ### Added

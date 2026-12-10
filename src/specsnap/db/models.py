@@ -226,3 +226,26 @@ class VisionCall(Base):
     status: Mapped[str] = mapped_column(String(24))
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
+
+
+class WebhookDelivery(Base):
+    __tablename__ = "webhook_deliveries"
+    __table_args__ = (
+        UniqueConstraint("job_id", "event", name="uq_webhook_deliveries_job_event"),
+        Index("ix_webhook_deliveries_due", "status", "next_attempt_at"),
+    )
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("extraction_jobs.id"), index=True)
+    event: Mapped[str] = mapped_column(
+        _enum("extraction.completed", "extraction.failed", name="webhook_event")
+    )
+    status: Mapped[str] = mapped_column(
+        _enum("pending", "delivered", "exhausted", name="delivery_status"), default="pending"
+    )
+    attempts: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    next_attempt_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    delivered_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_status_code: Mapped[int | None]
+    last_error: Mapped[str | None] = mapped_column(String(500))

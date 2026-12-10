@@ -112,6 +112,11 @@ class VisionCall(BaseModel):
     output_tokens: int | None
 
 
+class ExtractionEvent(BaseModel):
+    event: Literal["extraction.completed", "extraction.failed"]
+    data: Extraction
+
+
 class ExtractionDetail(Extraction):
     vision_calls: list[VisionCall] = Field(
         default_factory=list, description="Chỉ xuất hiện khi include_vision_calls=true."

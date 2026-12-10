@@ -1,6 +1,6 @@
 # SpecSnap API v1 · Hướng dẫn tích hợp cho backend
 
-Cập nhật lần cuối ngày 08/12/2026.
+Cập nhật lần cuối ngày 10/12/2026.
 
 Một ảnh tương ứng với một công việc xử lý (`job`). Backend gửi ảnh để nhận `id`, dùng `id` để lấy hai số máy đọc, rồi gửi xác nhận hoặc số người dùng đã sửa. Giá trị để ghi vào hệ thống nghiệp vụ sau khi duyệt là **`result.in` và `result.out`**.
 
@@ -22,7 +22,7 @@ Dấu $\color{red}{\ast}$ đánh dấu **trường bắt buộc** trong kiểu t
 | `POST /v1/extractions/{job_id}/cancel` | Không có body | Không có |
 | `POST /v1/admin/api-keys` · JSON | `name` $\color{red}{\ast}$ (1–200 ký tự) | `env` (mặc định `live`), `scopes` (mặc định gửi ảnh, đọc kết quả, review), `rate_limit_rpm` (mặc định 120) |
 
-**Ngoài payload:** cả bốn endpoint yêu cầu header `Authorization: Bearer <API_KEY>`. Review và cancel yêu cầu `job_id` trong URL. Upload chấp nhận header tùy chọn `Idempotency-Key`. `image_url` chưa được hỗ trợ. `webhook_url` được lưu nhưng chưa có callback.
+**Ngoài payload:** cả bốn endpoint yêu cầu header `Authorization: Bearer <API_KEY>`. Review và cancel yêu cầu `job_id` trong URL. Upload chấp nhận header tùy chọn `Idempotency-Key`. `image_url` chưa được hỗ trợ. SpecSnap dùng URL GoScan cấu hình trên server. Khi upload, dùng cùng Idempotency-Key và metadata.goscan_upload_id cho mọi lần thử của cùng ảnh. Khóa live thuộc tổ chức đã cấu hình nhận thông báo khi job kết thúc. Với khóa test hoặc khi chờ lâu, dùng GET. Xem [chữ ký và quy tắc nhận trùng](API.md#7-webhook).
 
 **Hai cách review:** gửi `{"confirmed":true}` khi máy đã đọc đủ hai số; hoặc gửi `{"values":{"in":6980,"out":4689}}` khi sửa hay điền số thiếu. Hai cách loại trừ nhau. Nếu có `cells`, giá trị là object chỉ tới dòng OCR cho `in` hoặc `out`, ví dụ `{"out":7}`.
 

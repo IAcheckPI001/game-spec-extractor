@@ -9,7 +9,7 @@ from importlib import resources
 from typing import Any
 
 import yaml
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Header, Request, Response
 from fastapi.responses import HTMLResponse
 from sqlalchemy import text
 
@@ -20,9 +20,11 @@ from specsnap.api.ratelimit import RateLimiter
 from specsnap.api.routes import admin, extractions, labels
 from specsnap.core.config import Settings
 from specsnap.db.base import utcnow
+from specsnap.db.models import Organization
 from specsnap.db.session import create_engine, create_session_factory
 from specsnap.queue.sqlite_queue import SqliteJobQueue
 from specsnap.storage.local import LocalObjectStore
+from specsnap.webhooks import WebhookSender
 from specsnap.worker.janitor import Janitor
 from specsnap.worker.runner import Worker
 
@@ -73,7 +75,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tasks: list[asyncio.Task[None]] = []
         workers: list[Worker] = []
         janitor: Janitor | None = None
+        sender = None
+        if settings.webhook_url:
+            async with sf() as session:
+                found = await session.get(Organization, settings.webhook_org_id)
+            if found is None:
+                await engine.dispose()
+                raise ValueError("Unknown webhook organization")
         if settings.run_worker:
+            if settings.webhook_url:
+                sender = WebhookSender(settings, sf)
+                tasks.append(asyncio.create_task(sender.run()))
             # Tiến trình trước có thể chết giữa chừng: job `processing` còn lại là mồ côi.
             await queue.requeue_stuck(utcnow(), 0)
             for _ in range(settings.worker_concurrency):
@@ -88,6 +100,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             for worker in workers:
                 worker.stop()
+            if sender:
+                sender.stopped.set()
             if janitor:
                 janitor.stop()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -99,6 +113,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
         openapi_url="/v1/openapi.json",
     )
+
+    @app.webhooks.post("extraction", status_code=204, tags=["extractions"])
+    def extraction_event(
+        body: docs.ExtractionEvent,
+        specsnap_event: str = Header(alias="SpecSnap-Event"),
+        specsnap_signature: str = Header(alias="SpecSnap-Signature"),
+    ) -> None:
+        """GoScan nhận POST tại URL riêng cho job live thuộc tổ chức đã cấu hình.
+
+        Kiểm HMAC trên timestamp + dấu chấm + byte body gốc. Từ chối timestamp
+        lệch quá 300 giây. Lưu theo (data.id, event) rồi trả 2xx trong 10 giây.
+        """
+
     install_error_handlers(app)
 
     @app.middleware("http")

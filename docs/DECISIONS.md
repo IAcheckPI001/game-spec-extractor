@@ -1,6 +1,6 @@
 # Nhật ký quyết định (ADR)
 
-> Cập nhật lần cuối: 2026-12-08
+> Cập nhật lần cuối: 2026-12-10
 
 > Append-only: không sửa nội dung ADR đã `Accepted`; muốn thay đổi → tạo ADR mới với `Thay thế: ADR-xxx` và đổi trạng thái ADR cũ thành `Superseded`.
 > Mẫu: [templates/adr.md](templates/adr.md)
@@ -40,8 +40,13 @@
 | ADR-031 | Bộ nhớ vị trí trong cột cho nhánh Vision của template (keno) khi Vision không đọc được nhãn dòng | Accepted | 2026-12-07 |
 | ADR-032 | Cấu hình học khi dịch vụ đang chạy | Accepted | 2026-12-08 |
 | ADR-033 | Dọn kho template có cổng "không tệ đi": gộp học→học, gộp về seed, tắt rule hỏng | Accepted | 2026-12-08 |
+| ADR-034 | Webhook GoScan qua SQLite outbox, giới hạn tổ chức và khóa live | Accepted | 2026-12-10 |
 
 ---
+
+## ADR-034 — Webhook GoScan qua SQLite outbox
+
+Job kết thúc và thông báo được ghi chung một giao dịch để phục hồi sau khi tiến trình dừng. Một URL, secret và tổ chức đích được cấu hình tại server. Chỉ nhận job live của tổ chức này. GoScan xử lý trùng theo job và sự kiện. Payload phản ánh trạng thái job lúc gửi nên có thể chứa review đến sau. Tổng số lần gửi mặc định là sáu. [Hợp đồng API](API.md#7-webhook)
 
 ## ADR-033 — Dọn kho template có cổng "không tệ đi"
 

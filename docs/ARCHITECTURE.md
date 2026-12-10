@@ -1,6 +1,6 @@
 # Kiến trúc hệ thống
 
-> Cập nhật lần cuối: 2026-12-08 · Trạng thái: **Thiết kế và khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
+> Cập nhật lần cuối: 2026-12-10 · Trạng thái: **Thiết kế và khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
 
 Hai thiết lập runtime dùng cột JSON hiện có. `organizations.settings.learning_enabled` quyết định việc học từ review của tổ chức, mặc định true cho dữ liệu cũ. `screen_templates.settings.k/n` lưu ngưỡng của template dùng chung. Hai endpoint cập nhật các khóa JSON ngay trong SQLite để bảo toàn các thiết lập khác. [ADR-032](DECISIONS.md#adr-032--cấu-hình-học-khi-dịch-vụ-đang-chạy)
 > Liên quan: [API.md](API.md) · [PIPELINE.md](PIPELINE.md) · [LABELS.md](LABELS.md) · [DECISIONS.md](DECISIONS.md)
@@ -37,7 +37,7 @@ Hai thiết lập runtime dùng cột JSON hiện có. `organizations.settings.l
 |---|---|---|
 | `api` | Nhận request, xác thực, tạo job, trả kết quả | Ngang, stateless |
 | `worker` | Chạy pipeline trích xuất (CPU nặng, trong `ProcessPoolExecutor`; GPU tùy chọn cho OCR). **Hiện tại**: `worker_concurrency` (mặc định 2) tác vụ asyncio trong tiến trình API, pipeline chạy bằng `asyncio.to_thread`; engine OCR dùng chung có khóa nên OCR tuần tự | Pool trong ứng dụng; tách tiến trình phải cùng máy/volume |
-| `webhook-sender` | Gửi callback có chữ ký, retry (chạy trong worker ở v1) | — |
+| `webhook-sender` | Gửi callback có chữ ký, retry bằng tác vụ asyncio riêng khi worker bật | — |
 | `janitor` | Dọn ảnh, dữ liệu cũ, job treo quá timeout, sao lưu | 1 tác vụ nền |
 | SQLite | Dữ liệu bền vững + hàng chờ job | 1 file, 1 máy |
 | Rate limit | Bộ đếm trong bộ nhớ theo tiến trình | — |
@@ -117,7 +117,7 @@ ID dùng ULID có tiền tố kiểu OpenAI: `org_`, `key_`, `ext_`, `rev_`, `tp
 |---|---|---|
 | id | text PK | `org_...` |
 | name | text | |
-| settings | jsonb | retention, cho phép LLM ngoài, webhook mặc định, quota |
+| settings | jsonb | retention, cho phép LLM ngoài, quota |
 | created_at | timestamptz | |
 
 ### `api_keys`
@@ -316,7 +316,7 @@ Volume chứa `data/specsnap.db` và `data/objects/` phải bền vững (mount 
 - Ảnh: mã hóa at-rest (SSE), bucket private, truy cập qua presigned URL ≤ 15 phút.
 - Upload: giới hạn 15 MB, kiểm tra magic bytes (không tin `Content-Type`), giải mã ảnh trong worker với giới hạn kích thước pixel (chống decompression bomb).
 - `image_url`: chỉ `https`, chặn IP nội bộ/metadata (chống SSRF), timeout 10s, giới hạn dung lượng.
-- Webhook: ký HMAC-SHA256 bằng secret riêng mỗi org.
+- Webhook: ký HMAC-SHA256 bằng secret dùng chung với đầu nhận GoScan, lọc theo tổ chức và khóa live.
 - Gửi ảnh ra Vision LLM bên ngoài chỉ khi `organizations.settings.allow_external_llm = true` (áp dụng cả cho đề xuất ở màn hình lạ và phân tích lý do sai sau khi khách sửa số, [ADR-010](DECISIONS.md)).
 - Kho template dùng chung chỉ chứa **quy tắc** (fingerprint, FieldSpec), không chứa ảnh; ảnh/`text_lines` của mẫu thuộc org nguồn và theo chính sách lưu ([ADR-009](DECISIONS.md)). `template_samples.truth` không bao giờ được dùng để điền kết quả cho job khác.
 
@@ -364,3 +364,8 @@ Mẫu đầy đủ sẽ nằm trong `.env.example` (Giai đoạn 1).
 | `specsnap_unknown_screen_total` | Tốc độ xuất hiện loại màn hình lạ |
 
 Log JSON có `job_id`, `org_id`, `label` ở mọi dòng.
+
+
+### Giao dịch kết quả và webhook (ADR-034)
+
+Worker cập nhật kết quả và ghi một dòng vào `webhook_deliveries` trong cùng giao dịch. Lỗi lưu tính vào giới hạn lượt xử lý. Worker chỉ được hoàn tất lượt `processing` có số lần thử trùng với lượt đang giữ. Bộ gửi nhận tối đa bốn dòng đến hạn một lần bằng UPDATE RETURNING, giữ quyền gửi trong timeout + 30 giây. Mỗi dòng có duy nhất một cặp job/sự kiện. Việc ghi kết quả giao kiểm tra số lượt gửi để một phản hồi tới muộn không ghi đè lượt sau. Hết lượt có log ERROR và CLI `python -m specsnap.cli webhooks`. Bảng lưu trạng thái, lịch thử lại, mã HTTP và lỗi gần nhất. Payload được nạp lại khi giao từ cùng truy vấn với GET.

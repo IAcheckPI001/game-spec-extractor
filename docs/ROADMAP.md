@@ -1,6 +1,6 @@
 # Lộ trình triển khai
 
-> Cập nhật lần cuối: 2026-12-08
+> Cập nhật lần cuối: 2026-12-10
 > Chi tiết kỹ thuật đã tách sang [ARCHITECTURE.md](ARCHITECTURE.md), [API.md](API.md), [PIPELINE.md](PIPELINE.md), [LABELS.md](LABELS.md). File này chỉ giữ **mục tiêu, tiêu chí, checklist giai đoạn, rủi ro**. Tick checkbox khi hoàn thành và ghi nhật ký phiên.
 
 ## 1. Mục tiêu
@@ -39,7 +39,7 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [x] `POST/GET /v1/extractions`, list, cancel, review (chỉ lưu; chưa học) với pipeline stub; idempotency; `GET /v1/labels`
 - [x] Hàng chờ bền trong bảng `extraction_jobs` (claim nguyên tử) + worker asyncio (pipeline chạy `asyncio.to_thread`): retry, timeout, trạng thái job; interface `JobQueue`
 - [ ] Worker dùng `ProcessPoolExecutor` (khi có pipeline thật, Giai đoạn 2)
-- [ ] Webhook có chữ ký + retry
+- [x] Webhook GoScan có chữ ký và thử lại qua SQLite (kiểm thử local)
 - [x] `GET /v1/extractions/{id}/artifacts/original` (trả thẳng ảnh, không presigned URL)
 - [ ] Artifacts `screen`, `crop_in`, `crop_out` (chờ pipeline cắt màn hình, Giai đoạn 2)
 - [ ] `image_url` (kèm chống SSRF)

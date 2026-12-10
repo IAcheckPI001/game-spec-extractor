@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import Select, case, exists, func, select, update
+from sqlalchemy import case, exists, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,12 +19,11 @@ from specsnap.api.serialize import serialize_job, serialize_vision_call
 from specsnap.core.ids import new_id
 from specsnap.core.images import detect_image
 from specsnap.db.base import utcnow
+from specsnap.db.extractions import extraction_query, load_extraction
 from specsnap.db.models import (
     ExtractionJob,
     ExtractionResult,
     Review,
-    ScreenTemplate,
-    UsageEvent,
     VisionCall,
 )
 from specsnap.learning.service import CellError, check_cells, learn_from_review
@@ -48,30 +47,6 @@ def _effective_label_expr() -> Any:
         else_=None,
     )
     return func.coalesce(ExtractionJob.label, seed)
-
-
-def _extractions() -> Select[tuple[ExtractionJob, ExtractionResult, Review, str, UsageEvent]]:
-    latest_review = (
-        select(Review.id)
-        .where(Review.job_id == ExtractionJob.id)
-        .order_by(Review.created_at.desc(), Review.id.desc())
-        .limit(1)
-        .correlate(ExtractionJob)
-        .scalar_subquery()
-    )
-    return (
-        select(ExtractionJob, ExtractionResult, Review, ScreenTemplate.status, UsageEvent)
-        .select_from(ExtractionJob)
-        .outerjoin(ExtractionResult, ExtractionResult.job_id == ExtractionJob.id)
-        .outerjoin(Review, Review.id == latest_review)
-        .outerjoin(ScreenTemplate, ScreenTemplate.id == ExtractionJob.template_id)
-        .outerjoin(UsageEvent, UsageEvent.job_id == ExtractionJob.id)
-    )
-
-
-async def _load(session: AsyncSession, job: ExtractionJob) -> dict[str, Any]:
-    row = (await session.execute(_extractions().where(ExtractionJob.id == job.id))).one()
-    return serialize_job(*row)
 
 
 async def _get_owned(session: AsyncSession, auth: Auth, job_id: str) -> ExtractionJob:
@@ -147,7 +122,8 @@ async def create_extraction(
 
     **Bắt buộc**: `file` <font color="red">&#42;</font>.
     **Tùy chọn**: `label`, `machine_id`, `metadata`, `wait`, `webhook_url`.
-    Dịch vụ chỉ lưu webhook_url. Gửi file trực tiếp; image_url chưa được hỗ trợ.
+    Webhook gửi tới URL cấu hình trên server cho job live thuộc tổ chức GoScan.
+    Gửi file trực tiếp, image_url chưa được hỗ trợ.
     Idempotency-Key là header tùy chọn.
     """
     app = request.app
@@ -261,7 +237,7 @@ async def create_extraction(
             await session.refresh(job)
             if job.status in TERMINAL:
                 response.status_code = 200
-                return await _load(session, job)
+                return await load_extraction(session, job)
 
     return {
         "id": job.id,
@@ -283,7 +259,7 @@ async def _idempotent(
             "Idempotency-Key đã dùng với nội dung khác",
         )
     response.status_code = 200
-    return await _load(session, existing)
+    return await load_extraction(session, existing)
 
 
 @router.get(
@@ -300,7 +276,7 @@ async def get_extraction(
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     job = await _get_owned(session, auth, job_id)
-    data = await _load(session, job)
+    data = await load_extraction(session, job)
     if include_vision_calls:
         calls = await session.scalars(
             select(VisionCall)
@@ -369,7 +345,7 @@ async def list_extractions(
         )
     ).scalar_one()
 
-    stmt = _extractions().where(*conds)
+    stmt = extraction_query().where(*conds)
     if after:
         stmt = stmt.where(ExtractionJob.id < after)  # ULID tăng theo thời gian
     stmt = stmt.order_by(ExtractionJob.id.desc())
@@ -457,7 +433,7 @@ async def cancel_extraction(
     if result.rowcount == 0:  # type: ignore[attr-defined]
         raise invalid_state(f"Chỉ hủy được job đang 'queued' (hiện là '{job.status}')")
     await session.refresh(job)
-    return await _load(session, job)
+    return await load_extraction(session, job)
 
 
 class ReviewBody(BaseModel):
@@ -565,7 +541,7 @@ async def review_extraction(
     learning = await learn_from_review(session, job, result, values, kind, cells)
     review.learning_outcome = learning["outcome"]
     await session.commit()
-    data = await _load(session, job)
+    data = await load_extraction(session, job)
     data["learning"] = learning
     return data
 

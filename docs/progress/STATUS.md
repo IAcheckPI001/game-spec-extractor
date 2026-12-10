@@ -1,6 +1,6 @@
 # Trạng thái dự án
 
-> Cập nhật lần cuối: 2026-12-08 bởi codex (cấu hình Responses cho Swagger).
+> Cập nhật lần cuối: 2026-12-10 bởi codex (webhook GoScan).
 > File này **ghi đè** — luôn phản ánh hiện tại. Lịch sử nằm trong [log/](log/).
 
 ## Giai đoạn hiện tại
@@ -13,7 +13,7 @@ Swagger trên máy dev đã mô tả response của 15 thao tác, gồm mã HTTP
 
 [Báo cáo HTML](../reports/kien-truc-luong-trich-xuat.html) gồm ba sơ đồ, thuyết minh và số đo kiểm thử. [PDF ba sơ đồ](../reports/so-do-kien-truc-specsnap.pdf) dùng để trình chiếu.
 
-**Giai đoạn 1 — Khung dịch vụ** (phần lớn xong): API + hàng chờ bền (SQLite) + worker + janitor + `/ui`; 152 test. Còn: webhook, `image_url`, pre-commit, kiểm chứng Docker.
+**Giai đoạn 1 — Khung dịch vụ** (phần lớn xong): API + hàng chờ bền (SQLite) + worker + janitor + `/ui`; 152 test. Còn: `image_url`, pre-commit, kiểm chứng Docker.
 
 **Giai đoạn 2/2b — đang làm**: pipeline v1 chạy thật (RapidOCR toàn ảnh, `row_anchor`/`positional`, nhận dạng loại màn hình, Vision LLM sau cổng, vòng học v1) nhưng **chưa cắt màn hình, chưa chấm tin cậy → luôn `needs_review`**. Hiện trạng từng bước: [PIPELINE.md §0](../PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04). Thiết kế theo [ADR-010](../DECISIONS.md) và [ADR-011](../DECISIONS.md).
 
@@ -24,6 +24,8 @@ Swagger trên máy dev đã mô tả response của 15 thao tác, gồm mã HTTP
 | Hiển thị usage và từng lần gọi Vision trong /ui | codex | 2026-12-07 | API đọc theo quyền sở hữu job, giao diện và kiểm thử. |
 
 ## Tiếp theo (theo thứ tự ưu tiên)
+
+Webhook GoScan đã qua nghiệm thu phía SpecSnap trên máy dev. Chờ xác nhận endpoint, org và kiểm tra tích hợp trước khi bật gửi thật. [Báo cáo](log/2026-12-10-codex-goscan-webhook-outbox.md)
 
 Hai API cấu hình vòng học đã qua kiểm thử local và chờ phát hành lên goscan. Khi cập nhật, kiểm tra OpenAPI và cấp quyền cấu hình template cho quản trị viên hệ thống qua CLI. [Nhật ký](log/2026-12-08-codex-learning-settings-api.md) · [Tài liệu gửi khách hàng](../TICH_HOP_API.md)
 
@@ -59,7 +61,7 @@ Trước khi bật `accepted` thật theo ADR-019, cần tính đến việc 5 r
 
 Với vòng học, ưu tiên kiểm chứng bộ nhớ tên dòng Vision ở các nhóm chưa có template OCR, sau đó thử đọc lại vùng số bằng OCR cục bộ. Phép thử theo trình tự ảnh gợi ý đúng 4/20 ca `unlocalized`. [Kết quả chi tiết](log/2026-12-07-codex-numeric-review-learning.md)
 
-1. Hoàn tất Giai đoạn 1: kiểm chứng `docker compose up` trên máy có Docker; webhook có chữ ký + retry; pre-commit; (tùy) artifacts, `image_url` — [ROADMAP §3](../ROADMAP.md#giai-đoạn-1--khung-dịch-vụ-tuần-2)
+1. Hoàn tất Giai đoạn 1: kiểm chứng `docker compose up` trên máy có Docker; kiểm tra đầu nhận GoScan; pre-commit; (tùy) artifacts, `image_url` — [ROADMAP §3](../ROADMAP.md#giai-đoạn-1--khung-dịch-vụ-tuần-2)
    - Khi kiểm chứng Docker, build image có extra `ocr` rồi đối chiếu IN/OUT trên một ảnh có đáp án. [Hướng dẫn chuẩn bị server](log/2026-12-08-codex-docker-deployment-advice.md)
 2. ~~Lưu ảnh kiểm thử~~ — hiện có 24 ảnh trong 6 thư mục, 5 ảnh có đáp án `confirmed` (xem [datasets/README.md](../../datasets/README.md)). Xin khách xác nhận đáp án còn mở và cung cấp file gốc.
 3. ~~Spike Giai đoạn 2b~~ — xong: định vị ngược khả thi (trừ keno: OCR không đọc được font điểm ảnh); nhận dạng loại bằng chữ+cấu trúc chưa đủ. Làm **Giai đoạn 2** (cắt/nắn màn hình, OCR, locator) trước, rồi spike lại nhận dạng loại — [ROADMAP 2b](../ROADMAP.md), [nhật ký](log/2026-12-03-claude-screen-type-learning-design.md)
@@ -151,3 +153,5 @@ Ngày 2026-12-07, chạy lại luồng chỉ gửi ảnh với Vision tắt. Mat
 |---|---|---|---|---|---|
 | lol | 2026-12-03 | n/a (v1 chưa tự `accepted`) | 0 | 4/4 (2 ảnh) | `eval/run.py`; chưa cắt màn hình, mẫu quá nhỏ |
 | red_table, red_numeric, meters, slot_audit | 2026-12-03 | n/a | 0 | 10/10 giá trị có đáp án (6 ảnh) | profile chọn theo ground truth (oracle); 2 giá trị chờ quy tắc làm tròn; đáp án phần lớn chỉ "đề xuất" |
+
+[Kiểm duyệt webhook trước commit](log/2026-12-10-codex-deploy-commit-review.md) đã hoàn tất trên nhánh deploy.

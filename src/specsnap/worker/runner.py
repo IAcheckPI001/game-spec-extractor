@@ -25,6 +25,7 @@ from specsnap.pipeline.stub import PipelineOutput
 from specsnap.pipeline.vision import AnthropicVisionReader
 from specsnap.queue.base import JobQueue
 from specsnap.storage.base import ObjectStore
+from specsnap.webhooks import enqueue
 
 log = logging.getLogger("specsnap.worker")
 
@@ -89,13 +90,39 @@ class Worker:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._stop.wait(), timeout=self.settings.worker_poll_s)
                 continue
-            await self.process(job_id)
+            try:
+                await self.process(job_id)
+            except Exception:
+                # Persistence itself may be unavailable. Janitor recovers the lease.
+                log.exception("Cannot persist attempt for %s", job_id)
 
     async def process(self, job_id: str) -> None:
         started = utcnow()
+        async with self._sf() as session:
+            job = await session.get(ExtractionJob, job_id)
+            if job is None or job.status != "processing":
+                return
+            attempt = job.attempts
+        if attempt > self.settings.max_attempts:
+            await self._fail(
+                job_id,
+                "attempts_exhausted",
+                "Worker attempts exhausted",
+                started,
+                attempt,
+                final=True,
+            )
+            return
+        try:
+            await self._process(job_id, started, attempt)
+        except Exception as exc:
+            log.exception("Cannot process job %s", job_id)
+            await self._fail(job_id, type(exc).__name__, str(exc), started, attempt)
+
+    async def _process(self, job_id: str, started: datetime, attempt: int) -> None:
         async with self._sf() as session, session.begin():
             job = await session.get(ExtractionJob, job_id)
-            if job is None:
+            if job is None or job.status != "processing" or job.attempts != attempt:
                 return
             await session.execute(
                 insert(UsageEvent)
@@ -112,12 +139,13 @@ class Worker:
                 )
                 .on_conflict_do_nothing(index_elements=["job_id"])
             )
-            attempt = job.attempts
             key, label = job.original_object_key, job.label
             org = await session.get(Organization, job.org_id)
             org_settings = org.settings if org is not None else {}
         if key is None:
-            await self._fail(job_id, "image_missing", "Ảnh gốc không còn", started, final=True)
+            await self._fail(
+                job_id, "image_missing", "Ảnh gốc không còn", started, attempt, final=True
+            )
             return
         vision = self._vision_for(org_settings)
         if vision is not None:
@@ -156,18 +184,32 @@ class Worker:
                 "job_timeout",
                 f"Quá {self.settings.job_timeout_s}s" + (f" (trước bước {stage})" if stage else ""),
                 started,
+                attempt,
             )
             return
         except Exception as exc:  # noqa: BLE001 — mọi lỗi pipeline đều phải được ghi nhận
             log.warning("job %s lỗi: %r", job_id, exc)
-            await self._fail(job_id, type(exc).__name__, str(exc) or "lỗi không rõ", started)
+            await self._fail(
+                job_id, type(exc).__name__, str(exc) or "lỗi không rõ", started, attempt
+            )
             return
-        await self._complete(job_id, output, started)
+        await self._complete(job_id, output, started, attempt)
 
-    async def _complete(self, job_id: str, out: PipelineOutput, started: datetime) -> None:
+    async def _complete(
+        self, job_id: str, out: PipelineOutput, started: datetime, attempt: int
+    ) -> None:
         now = utcnow()
         async with self._sf() as session, session.begin():
-            job = await session.get(ExtractionJob, job_id)
+            job = await session.scalar(
+                update(ExtractionJob)
+                .where(
+                    ExtractionJob.id == job_id,
+                    ExtractionJob.status == "processing",
+                    ExtractionJob.attempts == attempt,
+                )
+                .values(status="processing")
+                .returning(ExtractionJob)
+            )
             if job is None:
                 return
             job.status = "completed"
@@ -175,6 +217,7 @@ class Worker:
             job.confirmation_required = out.confirmation_required
             job.confirmation_reason = out.confirmation_reason
             job.completed_at = now
+            await enqueue(session, self.settings, job)
             job.error = None
             job.expires_at = now + RETENTION[out.decision]
             session.add(
@@ -205,12 +248,28 @@ class Worker:
             )
 
     async def _fail(
-        self, job_id: str, code: str, message: str, started: datetime, *, final: bool = False
+        self,
+        job_id: str,
+        code: str,
+        message: str,
+        started: datetime,
+        attempt: int,
+        *,
+        final: bool = False,
     ) -> None:
         """Còn lượt retry → xếp lại sau backoff; hết lượt → `failed`."""
         now = utcnow()
         async with self._sf() as session, session.begin():
-            job = await session.get(ExtractionJob, job_id)
+            job = await session.scalar(
+                update(ExtractionJob)
+                .where(
+                    ExtractionJob.id == job_id,
+                    ExtractionJob.status == "processing",
+                    ExtractionJob.attempts == attempt,
+                )
+                .values(status="processing")
+                .returning(ExtractionJob)
+            )
             if job is None:
                 return
             await session.execute(
@@ -229,3 +288,4 @@ class Worker:
                 job.completed_at = now
                 job.expires_at = now + RETENTION["failed"]
                 job.error = {"code": code, "message": message}
+                await enqueue(session, self.settings, job)
