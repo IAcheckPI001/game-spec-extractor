@@ -32,6 +32,7 @@ dev = [
 ]
 # OCR cho pipeline v1 và eval/spike; thiếu thì pipeline rơi về bản giả.
 vision = ["anthropic"]  # nguồn B (ADR-013); import lười, chỉ cần khi bật allow_external_llm
+openai = ["openai>=2"]  # nhà cung cấp Vision thay thế (ADR-038, SPECSNAP_VISION_PROVIDER=openai)
 ocr = [
     "rapidocr-onnxruntime",
     "zxing-cpp",

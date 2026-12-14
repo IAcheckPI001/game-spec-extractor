@@ -13,6 +13,8 @@ class TextLine:
     text: str
     conf: float
     box: tuple[Point, Point, Point, Point]
+    # Present only on separately recognized numeric cells, never on Vision proposals.
+    cell: tuple[str, int] | None = None
 
     @property
     def x0(self) -> float:

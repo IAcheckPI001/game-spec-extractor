@@ -289,13 +289,17 @@ async def replay(
                     if picked is not None:
                         profile, source = picked
                         checks = [*checks, {"check": "vision_identity", "passed": True}]
-            if profile is not None and run.supported(profile):
+            if (
+                profile is not None
+                and run.supported(profile)
+                and (not run.uses_pixel_column(profile) or any(t.cell for t in lines))
+            ):
                 fields = run.extract_fields(lines, profile)
                 path = (source or "").split(":", 1)[0]
                 if picked is not None:
                     path = "vision_pick"
             else:
-                # Template chỉ có Vision (keno): lần đầu cũng chạy đúng template này → dùng lại số.
+                # Bản ghi cũ thiếu ô OCR cục bộ chỉ được dùng lại số Vision của cùng template.
                 tvision = (
                     profile is not None
                     and source not in (None, "generic")
@@ -303,7 +307,11 @@ async def replay(
                 )
                 reuse = (source == "generic" and rec["first_generic"]) or tvision
                 fields = {
-                    k: {"value": rec["first_values"][k] if reuse else None} for k in ("in", "out")
+                    k: {
+                        "value": rec["first_values"][k] if reuse else None,
+                        "reasons": ["vision_proposed"],
+                    }
+                    for k in ("in", "out")
                 }
                 path = "generic_reused" if reuse else ("generic" if source == "generic" else "none")
                 if tvision:
@@ -311,7 +319,6 @@ async def replay(
                     if vr is not None and run.POS_MEMORY:
                         for f in fields.values():
                             f["raw"] = f["value"]
-                            f["reasons"] = []
                         ti1 = store.info.get(source or "")
                         if any(f["raw"] is None for f in fields.values()):
                             pos = run.apply_position_memory(
@@ -327,7 +334,15 @@ async def replay(
                     for f in fields.values():
                         f.setdefault("raw", None)
                         f.setdefault("reasons", [])
-                    memory = run.apply_row_memory(fields, vr, store.info, [t.text for t in lines])
+                    memory = run.apply_row_memory(
+                        fields,
+                        vr,
+                        store.info,
+                        [t.text for t in lines],
+                        run.memory_similarity(
+                            lines, store.info, store.learned, store.seed_fingerprints
+                        ),
+                    )
                     checks = [*checks, memory]
                     if any("vision_row_memory" in f["reasons"] for f in fields.values()):
                         path = "generic_memory"
@@ -348,6 +363,11 @@ async def replay(
                 checks=checks,
                 text_lines=rec["text_lines"],
                 profile_source=source,
+                ocr_prediction=run.ocr_prediction(
+                    source, profile, fields, store.info.get(source or "")
+                )
+                if profile and path in ("seed", "learned")
+                else None,
             )
             shadow = None
             if vr is not None:

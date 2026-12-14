@@ -1,6 +1,6 @@
 # Lộ trình triển khai
 
-> Cập nhật lần cuối: 2026-12-10
+> Cập nhật lần cuối: 2026-12-14 · Nhận dạng LoL, Keno và đối chứng ADR-037.
 > Chi tiết kỹ thuật đã tách sang [ARCHITECTURE.md](ARCHITECTURE.md), [API.md](API.md), [PIPELINE.md](PIPELINE.md), [LABELS.md](LABELS.md). File này chỉ giữ **mục tiêu, tiêu chí, checklist giai đoạn, rủi ro**. Tick checkbox khi hoàn thành và ghi nhật ký phiên.
 
 ## 1. Mục tiêu
@@ -57,14 +57,14 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
   - [x] [Đối chiếu Sonnet và rule OCR trên Bill](progress/log/2026-12-07-codex-bill-vision-learning.md) bằng một ảnh mới và bộ nhớ từ các lượt sửa trong DB dev.
   - [x] [Dùng lại cặp nhãn đã học, đo OUT trước/sau](progress/log/2026-12-07-codex-shared-label-replay.md) trên replay theo thời gian và ảnh Bill ở lượt đầu.
 - [ ] Bước 1–4: đầu vào, quality gate ✅ (blur/glare, ngưỡng rộng; chưa có moire), cắt & nắn màn hình ⚠️ (có `crop_screen` nắn theo 4 góc; **chưa có bộ dò tứ giác** — mặt nạ độ sáng và biên Canny đều thất bại trên 12 ảnh, cần detector học máy hoặc người dùng chỉ góc), xác minh tiêu đề
-- [ ] Locator `row_anchor` ✅ (hàng theo y, khớp mờ ≥0.85, `exclude_rows`, `ambiguous_row`) + registry ✅; `positional` ✅ (`after`/`skip`/`index` theo kiểu ô P/Z/M/N + `structure_signature`; dòng "Nhãn:giá trị" cùng một ô OCR cũng được); còn `table_cell` (keno)
+- [ ] Locator `row_anchor` ✅ (hàng theo y, khớp mờ ≥0.85, `exclude_rows`, `ambiguous_row`) + registry ✅; `positional` ✅ (`after`/`skip`/`index` theo kiểu ô P/Z/M/N + `structure_signature`; dòng "Nhãn:giá trị" cùng một ô OCR cũng được); Keno dùng `pixel_column` theo ADR-037. Còn `table_cell` tổng quát
 - [ ] OCR nguồn A (PaddleOCR, 3 biến thể); parser; normalizer — normalizer ✅ (unit cent, rounding `truncate`/`round_half_up`/`unknown`, regex `raw_format`, Decimal); OCR tạm dùng RapidOCR 1 biến thể (extra `[ocr]`)
 - [x] OCR toàn ảnh → `text_lines` (`pipeline/ocr.py`; chưa cắt/nắn màn hình nên chưa phải "toàn màn hình")
-- [ ] Baseline eval cho `keno`, `lol`
+- [x] [So sánh trước và sau cho Keno, LoL](progress/log/2026-12-14-codex-lol-keno-ocr.md) trên 3 ảnh Keno, 5 ảnh LoL và 5 ảnh loại khác, gồm token từng ảnh.
 
 ### Giai đoạn 2b — Nhận dạng loại màn hình & vòng học ([ADR-010](DECISIONS.md))
 - [x] **Spike trước** (xong 2026-12-03, mã ở `eval/spike/`, chi tiết ở [nhật ký phiên](progress/log/2026-12-03-claude-screen-type-learning-design.md)): (b) định vị ngược ổn định trên 5/6 loại, cần xử lý ô trùng giá trị; **keno (font điểm ảnh) OCR không đọc được số** → cần bộ nhận dạng chữ số riêng; (a) dấu vân tay chữ+cấu trúc **chưa tách được** cùng/khác loại → cần cắt/nắn màn hình + đặc trưng hình học/ảnh rồi spike lại. Thiết kế vòng học giữ nguyên, nhưng làm Giai đoạn 2 trước
-- [x] Keno qua Vision LLM (nguồn B, [ADR-013](DECISIONS.md)): `pipeline/vision.py`, cổng 3 lớp, lớp B kiểm chứng cục bộ, test với reader giả. **Chưa chạy thử với API thật** (cần `SPECSNAP_ANTHROPIC_API_KEY`) và chưa đo độ chính xác trên ảnh keno
+- [x] Keno qua Vision LLM khi học mà OCR thiếu cặp ([ADR-013 và ADR-037](DECISIONS.md)). Đã đo bằng reader thử nghiệm `gpt-6-luna`. Chưa đo bản này bằng Anthropic.
 - [ ] Bộ nhận dạng chữ số cho keno (khớp glyph hoặc CNN nhỏ) — dài hạn, huấn luyện từ số đã xác nhận để giảm gọi LLM
 - [ ] Spike lặp lại nhận dạng loại màn hình trên ảnh đã cắt/nắn, với ≥3 ảnh `confirmed` mỗi loại
 - [x] Bảng `screen_templates`, `template_versions`, `template_samples` (đã có từ migration 0001); template seed tạo lười khi có review đầu tiên ([ADR-016](DECISIONS.md)); `GET /v1/admin/templates`
@@ -79,7 +79,13 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [ ] Thử bộ nhớ tên dòng Vision cho nhóm ảnh chưa có template OCR. Đo gợi ý trước review trên ảnh từ máy/phiên chụp khác, rồi thử OCR lại vùng chứa số để kiểm chứng. [Kết quả thử nghiệm cục bộ](progress/log/2026-12-07-codex-numeric-review-learning.md)
 - [ ] Rule tổng quát hơn `positional` (gãy khi khung cắt khác — điểm nghẽn chính sau ADR-018 theo replay)
 - [x] API cấu hình ngưỡng k/n của template và công tắc học theo tổ chức, kèm [hướng dẫn tích hợp](TICH_HOP_API.md).
-- [ ] Vòng đời `learning` → `auto` → `relearning`: còn lấy mẫu kiểm tra và duyệt ảnh thật sau khi đạt tiêu chí chấm tin cậy.
+- [x] Vòng đời `learning` → `auto` → `relearning` (ADR-035): `auto` chỉ OCR và tự duyệt khi trích sạch, lấy mẫu kiểm tra 5%, `relearning` 3/3. Còn: báo cáo `template_correction_rate`, kiểm tra dòng nhiều nhãn và độ lớn so với mẫu cũ.
+- [x] [Kiểm duyệt ADR-035 và quality gate](progress/log/2026-12-14-codex-template-gate-audit.md) trên API, worker, RapidOCR và dữ liệu dev. Đã tái hiện các trường hợp tự duyệt sớm.
+- [x] Bảo đảm chuỗi 10/10 và 3/3 chỉ tính dự đoán trước review của đúng phiên bản OCR, mỗi SHA một lần. Xử lý cả sửa số không định vị được, review muộn và job đang chạy khi template bị hạ.
+- [x] Rà lịch sử, nâng DB dev lên 0007, đồng bộ cờ Vision và hướng dẫn tích hợp. [Kiểm thử 19 job, 15 lượt Vision và 213 SHA cũ](progress/log/2026-12-14-codex-ocr-streak-fixes.md).
+- [x] [Đo OCR, mô phỏng tự duyệt và đối chiếu usage trên 13 ảnh thật đã lọc](progress/log/2026-12-14-codex-real-image-eval.md) với `gpt-6-luna`, bỏ dấu vân tay seed, không học từ tập kiểm thử.
+- [x] Khôi phục nhãn LoL, đọc lại ô MASTER bằng RapidOCR, từ chối tự duyệt nếu thiếu bằng chứng chữ hoặc phải dựa vào tiêu đề để chọn template ([ADR-037](DECISIONS.md)).
+- [ ] Đo sai số tự duyệt thực tế khi có template đạt ngưỡng, dùng ảnh chưa từng tham gia xây dựng seed. Kiểm tra các ngưỡng về ảnh nghiêng, nhiều nhãn, độ tin cậy và dấu thập phân.
 - [x] Hồi quy không dùng LLM trên mọi mẫu confirmed/corrected; trượt thì không sửa template cũ (từ ADR-018: học template riêng)
 - [ ] Phân tích lý do sai bằng Vision LLM + xử lý lại — **xử lý lại cùng ảnh đã xong** (`revision + 1`, ADR-016); còn: phân tích bằng Vision, webhook `extraction.reprocessed`, xử lý lại job khác cùng loại
 - [ ] Metrics `template_correction_rate`, `unknown_screen_total`; cảnh báo drift

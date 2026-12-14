@@ -24,7 +24,7 @@ def test_title_rescues_top_seed_when_title_read() -> None:
 def test_title_rescue_needs_title_floor_and_vision() -> None:
     assert title_anchor_rescue(KENO_OCR[:1], below("keno", 0.63), {}, True) is None
     assert title_anchor_rescue(KENO_OCR, below("keno", 0.45), {}, True) is None
-    # keno chỉ có locator Vision: cổng đóng → không dùng được
+    # Không đọc được tiêu đề cột để dùng OCR, cổng Vision cũng đóng.
     assert title_anchor_rescue(KENO_OCR, below("keno", 0.63), {}, False) is None
 
 

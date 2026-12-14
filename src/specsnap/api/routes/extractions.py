@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import case, exists, func, select, update
+from sqlalchemy import case, exists, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -489,7 +489,7 @@ async def review_extraction(
     auth: Auth = Depends(require_scope("reviews:write")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    """Chọn đúng một trong hai payload cho một job completed.
+    """Chọn đúng một trong hai payload cho job completed chưa bị rejected.
 
     * Xác nhận cả hai số đã đọc: `confirmed` <font color="red">&#42;</font> bằng `true`.
     * Sửa số: `values` <font color="red">&#42;</font> gồm `in` <font color="red">&#42;</font>
@@ -502,7 +502,11 @@ async def review_extraction(
     if body.confirmed is False:
         raise invalid_param("confirmed chỉ nhận true; muốn sửa hãy gửi 'values'", "confirmed")
 
+    # Serialize read-modify-write of the SHA check and template streak across workers.
+    await session.execute(text("BEGIN IMMEDIATE"))
     job = await _get_owned(session, auth, job_id)
+    if job.decision == "rejected":
+        raise invalid_state("Ảnh đã bị từ chối, hãy gửi ảnh khác")
     if job.status != "completed":
         raise invalid_state(f"Chỉ review được job đã 'completed' (hiện là '{job.status}')")
     result = await session.get(ExtractionResult, job.id)

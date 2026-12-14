@@ -143,12 +143,69 @@ def next_to_label(lines: list[TextLine], spec: dict[str, Any]) -> Located:
     return Located(None, 0.0, reasons=["ambiguous_row" if len(hits) > 1 else "field_not_found"])
 
 
+def _suffix_fallback(rows: list[list[TextLine]], spec: dict[str, Any]) -> Located:
+    """Recover a damaged prefix only with a distinctive suffix and the preceding row."""
+    suffix = compact(spec.get("fallback_suffix", ""))
+    previous = compact(spec.get("preceding_anchor", ""))
+    hits = []
+    if suffix and previous:
+        for above, row in zip(rows, rows[1:], strict=False):
+            if _label_part(above) != previous or not _label_part(row).endswith(suffix):
+                continue
+            anchors = spec["row_anchor"]
+            score = _full_score(row, anchors)
+            cells = _value_cells(row)
+            if (
+                len(cells) == 1
+                and cells[0] is row[-1]
+                and score >= 0.75
+                and not _excluded(row, anchors, spec.get("exclude_rows", []), score)
+                and 0 < cells[0].cy - above[0].cy <= 2 * max(t.height for t in row)
+            ):
+                hits.append(
+                    Located(cells[0], score, " ".join(t.text for t in row), ["weak_row_anchor"])
+                )
+    if len(hits) == 1:
+        return hits[0]
+    return Located(None, 0.0, reasons=["ambiguous_row" if hits else "field_not_found"])
+
+
+@register("pixel_column")
+def pixel_column(lines: list[TextLine], spec: dict[str, Any]) -> Located:
+    """Only cells produced by local recognition of the specified column are eligible."""
+    key = (spec["column_header"], spec["row_index"])
+    matches = [t for t in lines if t.cell == key]
+    if len(matches) != 1:
+        return Located(None, 0.0, reasons=["ambiguous_row" if matches else "field_not_found"])
+    cell = matches[0]
+    # The geometry suffices for review. Require independent row text before auto.
+    neighbors = [
+        t
+        for t in lines
+        if t.cell is None and t.x1 < cell.x0 and abs(t.cy - cell.cy) < 0.55 * cell.height
+    ]
+    neighbors.sort(key=lambda t: t.x0)
+    score = _full_score(neighbors, spec["row_anchor"])
+    verified = (
+        score >= ANCHOR_MIN
+        and any(compact(t.text) == compact(key[0]) and t.y1 < cell.y0 for t in lines)
+        and not _excluded(neighbors, spec["row_anchor"], spec.get("exclude_rows", []), score)
+    )
+    return Located(
+        cell,
+        score if verified else 0.8,
+        " ".join(t.text for t in neighbors),
+        [] if verified else ["column_position"],
+    )
+
+
 @register("row_anchor")
 def row_anchor(lines: list[TextLine], spec: dict[str, Any]) -> Located:
     anchors: list[str] = spec["row_anchor"]
     excludes: list[str] = spec.get("exclude_rows", [])
     scored: list[tuple[float, float, list[TextLine]]] = []
-    for row in group_rows(lines):
+    rows = group_rows(lines)
+    for row in rows:
         score = _row_score(row, anchors)
         if score < ANCHOR_MIN:
             continue
@@ -157,7 +214,7 @@ def row_anchor(lines: list[TextLine], spec: dict[str, Any]) -> Located:
         if _value_cells(row):
             scored.append((score, _full_score(row, anchors), row))
     if not scored:
-        return Located(None, 0.0, reasons=["field_not_found"])
+        return _suffix_fallback(rows, spec)
     scored.sort(key=lambda s: (-s[0], -s[1]))
     reasons: list[str] = []
     contenders = [s for s in scored if scored[0][0] - s[0] < AMBIGUOUS_GAP]
@@ -173,7 +230,10 @@ def row_anchor(lines: list[TextLine], spec: dict[str, Any]) -> Located:
             reasons.append("ambiguous_row")
     score, _, row = pick
     cell = _value_cells(row)[-1]  # ô số ngoài cùng bên phải
-    if _has_foreign_label(row, cell, anchors):
+    if (
+        _has_foreign_label(row, cell, anchors)
+        or sum(len(EMBEDDED.findall(t.text)) for t in row) > 1
+    ):
         # Dòng chữ lạ nằm giữa cùng "hàng" với nhãn: có thể ô số thuộc hàng liền kề
         # (OCR cho khung cao/ảnh nghiêng) — không chắc thì buộc duyệt, không im lặng.
         reasons.append("mixed_row")

@@ -1,5 +1,7 @@
 """Template tự học (ADR-010) ở dạng dùng được trong pipeline đồng bộ (không phụ thuộc DB)."""
 
+import hashlib
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -35,6 +37,16 @@ class TemplateInfo:
     vision_spec: dict[str, Any] | None = None
     # Chỉ seed: {"in": {"rounding": "truncate"}, ...} học từ review, áp lên profile YAML
     overrides: dict[str, Any] | None = None
+    learning_epoch: int = 0
+    decimal_fields: frozenset[str] = frozenset()
+    # Template chỉ-Vision (không vào matcher): dấu vân tay để chặn bộ nhớ dòng chéo (ADR-039).
+    fingerprint: Fingerprint | None = None
+
+
+def rule_hash(source: str, fields: dict[str, Any]) -> str:
+    """Include the learned version and effective seed overrides in the identity."""
+    payload = json.dumps([source, fields], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def shared_label_profile(candidates: Sequence[TemplateInfo | None]) -> dict[str, Any] | None:
@@ -124,6 +136,7 @@ def lines_to_json(lines: list[TextLine]) -> list[dict[str, Any]]:
             "text": t.text,
             "conf": round(t.conf, 4),
             "box": [[round(x, 1), round(y, 1)] for x, y in t.box],
+            **({"cell": list(t.cell)} if t.cell else {}),
         }
         for t in lines
     ]
@@ -138,6 +151,7 @@ def lines_from_json(data: list[dict[str, Any]]) -> list[TextLine]:
                 d["text"],
                 float(d["conf"]),
                 ((b[0][0], b[0][1]), (b[1][0], b[1][1]), (b[2][0], b[2][1]), (b[3][0], b[3][1])),
+                (d["cell"][0], d["cell"][1]) if d.get("cell") else None,
             )
         )
     return out

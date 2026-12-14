@@ -247,7 +247,7 @@ async def test_review_learns_vision_spec_on_template(env: Env) -> None:
         tpl = await s.get(ScreenTemplate, body["learning"]["template_id"])
         assert tpl is not None
         assert tpl.settings["vision_spec"]["in"]["keys"] == [["cash in", "", 0]]
-        assert tpl.settings["n"] == 5  # các khóa settings khác giữ nguyên
+        assert tpl.settings["n"] == 10  # các khóa settings khác giữ nguyên (ADR-035: 10/10)
 
 
 async def test_review_without_vision_rows_does_not_touch_spec(env: Env) -> None:

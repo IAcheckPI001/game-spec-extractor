@@ -1,6 +1,6 @@
 # Nhật ký quyết định (ADR)
 
-> Cập nhật lần cuối: 2026-12-10
+> Cập nhật lần cuối: 2026-12-14 · ADR-037
 
 > Append-only: không sửa nội dung ADR đã `Accepted`; muốn thay đổi → tạo ADR mới với `Thay thế: ADR-xxx` và đổi trạng thái ADR cũ thành `Superseded`.
 > Mẫu: [templates/adr.md](templates/adr.md)
@@ -18,14 +18,14 @@
 | ADR-009 | Chính sách lưu ảnh mặc định | Proposed | 2026-12-02 |
 | ADR-010 | Nhận dạng loại màn hình từ ảnh (không cần nhãn) + học mẫu từ xác nhận của người dùng | Accepted | 2026-12-03 |
 | ADR-011 | Lưu trữ bằng SQLite + thư mục cục bộ; hoãn Redis và PostgreSQL; chính sách dọn dữ liệu | Accepted | 2026-12-03 |
-| ADR-013 | Vision LLM đề xuất IN/OUT cho keno; ảnh được phép gửi ra ngoài; cổng 3 lớp + kiểm chứng cục bộ | Accepted | 2026-12-03 |
+| ADR-013 | Vision LLM đề xuất IN/OUT cho keno; ảnh được phép gửi ra ngoài; cổng 3 lớp + kiểm chứng cục bộ | Thay một phần bởi ADR-037 | 2026-12-03 |
 | ADR-012 | v1 chưa cắt/nắn màn hình: bảo đảm ADR-005 ở mức locator và cụm chữ | Accepted (tạm thời) | 2026-12-03 |
 | ADR-016 | Vòng học v1: định vị ngược, suy ra rule, hồi quy, đếm lên `auto` (chưa tự duyệt) | Accepted, phần xác nhận lại được thay bằng ADR-022 | 2026-12-03 |
 | ADR-015 | Luồng chỉ-có-ảnh: match chọn profile, màn hình lạ → Vision tổng quát (cờ `SPECSNAP_MATCH_SELECT`) | Proposed (thử nghiệm) | 2026-12-03 |
 | ADR-014 | Tô đen tem QR bằng zxing-cpp, đặt sau cờ kiểm thử `SPECSNAP_STICKER_MASK` (mặc định off) | Proposed (thử nghiệm) | 2026-12-03 |
 | ADR-017 | Gỡ mơ hồ khi học, khớp trọn nhãn và tự sinh `exclude_rows` | Phần chọn ô trên UI được thay bằng ADR-022 | 2026-12-04 |
 | ADR-018 | Template nhớ nhiều dấu vân tay; sửa số mà template sẵn có trích đúng → gắn mẫu (`linked`); tách template từ seed / khi xung đột; gộp gần trùng | Accepted | 2026-12-04 |
-| ADR-019 | Chấm tin cậy v1: tự duyệt khi OCR template và Vision đồng thuận (template `auto`); chạy bóng trước khi bật | Accepted (chạy bóng) | 2026-12-04 |
+| ADR-019 | Chấm tin cậy v1: tự duyệt khi OCR template và Vision đồng thuận (template `auto`); chạy bóng trước khi bật | Accepted (chạy bóng); phần tự duyệt thay bằng ADR-035 | 2026-12-04 |
 | ADR-020 | Học cách làm tròn theo template từ số người dùng sửa (`drop_fraction`, hồi quy chặt); seed dùng lớp đè trong DB | Accepted | 2026-12-04 |
 | ADR-021 | Dùng cặp nhãn đã học chung khi matcher báo mơ hồ | Accepted | 2026-12-07 |
 | ADR-022 | Một lần review bằng IN/OUT, bộ học tự phân biệt ô bằng các ảnh đã duyệt | Accepted | 2026-12-07 |
@@ -33,16 +33,136 @@
 | ADR-024 | Mức 0: ảnh lạ dò các dòng Vision trong bộ nhớ dòng của mọi template | Accepted | 2026-12-07 |
 | ADR-025 | Luật cặp ô cho màn hình in lặp số không nhãn; cột chính cho positional; đối thủ đồng thuận | Accepted | 2026-12-07 |
 | ADR-026 | Positional tự học: hạng trong cùng kiểu ô + chữ ký cấu trúc nới cho ô 0/% | Accepted | 2026-12-07 |
-| ADR-027 | Tiêu đề màn hình của seed cứu ca matcher bỏ cuộc sát ngưỡng | Accepted | 2026-12-07 |
+| ADR-027 | Tiêu đề màn hình của seed cứu ca matcher bỏ cuộc sát ngưỡng | Thay một phần bởi ADR-037 | 2026-12-07 |
 | ADR-028 | Ghi token Vision theo từng lần gửi và cộng dồn theo job | Accepted | 2026-12-07 |
 | ADR-029 | Luật đa ô: một đại lượng in ở hai dòng có nhãn hoặc khác đơn vị được học làm cặp ô | Accepted | 2026-12-07 |
 | ADR-030 | Tách học nhận dạng màn hình khỏi học vị trí ô: template chỉ-Vision khi OCR không học được rule | Accepted | 2026-12-07 |
 | ADR-031 | Bộ nhớ vị trí trong cột cho nhánh Vision của template (keno) khi Vision không đọc được nhãn dòng | Accepted | 2026-12-07 |
-| ADR-032 | Cấu hình học khi dịch vụ đang chạy | Accepted | 2026-12-08 |
+| ADR-032 | Cấu hình học khi dịch vụ đang chạy | Thay một phần bởi ADR-036 | 2026-12-08 |
 | ADR-033 | Dọn kho template có cổng "không tệ đi": gộp học→học, gộp về seed, tắt rule hỏng | Accepted | 2026-12-08 |
 | ADR-034 | Webhook GoScan qua SQLite outbox, giới hạn tổ chức và khóa live | Accepted | 2026-12-10 |
+| ADR-035 | Hai pha theo template: `learning` có Vision, `auto` chỉ OCR và tự duyệt; 10/10 lên `auto`, sửa → `relearning` 3/3 | Thay một phần bởi ADR-036 | 2026-12-14 |
+| ADR-036 | Chỉ đếm OCR của lần trích đầu, kiểm SHA và vô hiệu hóa dự đoán cũ | Accepted | 2026-12-14 |
+| ADR-037 | Khôi phục nhãn LoL và đọc hai ô Keno bằng OCR cục bộ | Accepted | 2026-12-14 |
+| ADR-038 | Chọn nhà cung cấp Vision theo cấu hình: Anthropic (mặc định) hoặc OpenAI bằng API key | Accepted | 2026-12-14 |
+| ADR-039 | Mức 0 chỉ dùng bộ nhớ dòng của template giống màn hình (điểm ≥ 0,4) | Accepted | 2026-12-14 |
+| ADR-040 | Nhận dạng màn hình khi OCR đọc kém: chữ phụ gần đúng và tiêu đề do Vision đọc | Accepted | 2026-12-14 |
 
 ---
+
+## ADR-040 — Nhận dạng màn hình khi OCR đọc kém: chữ phụ gần đúng và tiêu đề Vision
+
+- **Trạng thái**: Accepted · 2026-12-14
+- **Thay thế**: — (mở rộng ADR-027, ADR-037)
+- **Bối cảnh**: Ảnh Keno chụp nguyên khung (font điểm ảnh) không được nhận dạng: điểm matcher 0,57–0,66, tiêu đề OCR `TERNINAL`, chữ phụ `LE1SURE`/`TIOKET` không khớp chính xác `LEISURE`/`TICKET`. Ảnh rơi về Vision tổng quát, đọc lệch dòng/cột MASTER–PERIOD–BILL; 6/6 job thử ngày 2026-12-14 sai và review `unlocalized`. Trong khi đó lượt đọc mọi dòng của nhánh tổng quát đã trả về `screen_title` (`TERMINAL`, `TERMINAL A`, `TERMIN…`).
+- **Quyết định**:
+  1. **Chữ phụ OCR gần đúng**: so `supporting_text` sau khi đổi ký tự OCR hay nhầm (`1→I`, `0→O`, `5→S`, `8→B`) và cho mỗi đoạn cùng độ dài độ giống ≥ 0,8. Đủ mọi chữ phụ + tiêu đề cột duy nhất là bằng chứng riêng của template, không cần template đó đứng thứ hai trong matcher.
+  2. **Tiêu đề Vision**: ở nhánh màn hình lạ, đọc mọi dòng song song với hai lần đọc tổng quát. Nếu `screen_title` khớp `title_anchor` của đúng một seed (độ giống ≥ `ANCHOR_MIN`, hoặc từ đầu ≥ 6 chữ cái là phần đầu tiêu đề neo) và chữ đó không nằm trong tiêu đề neo của seed khác → dùng seed đó (lời nhắc, quy tắc, lớp đè), gắn `title_anchor` + `vision_title`. Kết quả đọc tổng quát bị bỏ.
+  3. Cả hai chỉ phân loại màn hình; số vẫn do đường của seed đọc, luôn `needs_review` (cổng `auto` không nhận `title_anchor`).
+- **Phương án đã cân nhắc**:
+  - Đặc trưng hình ảnh (màu, bố cục, vector ảnh): mạnh hơn với font khó nhưng cần ảnh đã cắt màn hình và dữ liệu có đáp án; để sau.
+  - Đọc tiêu đề Vision trước rồi mới đọc tổng quát: không phí lượt đọc nhưng cộng dồn thời gian; OpenAI có lúc > 20 s mỗi lượt.
+  - Hạ ngưỡng matcher: kéo nhầm các màn hình khác loại.
+- **Hệ quả**:
+  - 46 SHA từng rơi về Vision tổng quát có đáp án: 12 ảnh Keno nay vào `seed:keno` (8 nhờ chữ phụ OCR, 4 nhờ tiêu đề Vision); không ảnh khác loại nào bị kéo nhầm. Ca `METER (partially cut off)` (LoL bị cắt tiêu đề) được giữ ở nhánh tổng quát nhờ luật mơ hồ.
+  - Chữ phụ gần đúng khớp 11/219 SHA đã review, đều là Keno.
+  - Khi chuyển seed theo tiêu đề Vision, hai lượt đọc tổng quát đã chạy vẫn tốn token.
+  - `eval/replay.py` (không gọi Vision): đúng cả cặp 152/277 không đổi; trường sai 86 → 74; trường trống tăng 16 vì replay không gọi Vision với lời nhắc Keno. Độ chính xác thật của đường Keno trên ảnh gốc cần đo bằng Vision.
+  - Code: `pipeline/run.py` (`marker_present`, `title_anchor_rescue`, `vision_title_profile`, nhánh màn hình lạ). Test: `tests/test_screen_hints.py`.
+
+## ADR-039 — Mức 0 chỉ dùng bộ nhớ dòng của template giống màn hình
+
+- **Trạng thái**: Accepted · 2026-12-14
+- **Thay thế**: — (bổ sung ADR-024)
+- **Bối cảnh**: Mức 0 (ADR-024) dò các dòng Vision trong bộ nhớ tên dòng của **mọi** template. Job RSTZNZ (Keno chưa nhận dạng được): Vision đề xuất đúng IN 7380.00, nhưng bộ nhớ `CASH IN` của `seed:meters` thay bằng 0. Đo trên DB dev, 19 trường từng bị bộ nhớ dòng thay số: hai ca sai đến từ template có điểm giống màn hình 0,37 (`seed:meters`) và 0,35 (`seed:keno`); các ca đúng phần lớn ≥ 0,47, một ca đúng ở 0,35.
+- **Quyết định**:
+  - Trước Mức 0, tính điểm giống màn hình (thang của matcher) giữa ảnh và từng template có bộ nhớ dòng: seed/learned lấy điểm matcher, template chỉ-Vision so với dấu vân tay của chính nó (`TemplateInfo.fingerprint`).
+  - Chỉ template có điểm ≥ `ROW_MEMORY_MIN_SIM = 0,4` được góp bộ nhớ. Không đo được điểm thì không góp. Check `vision_row_memory` ghi số template bị bỏ.
+- **Phương án đã cân nhắc**:
+  - Không bao giờ thay đề xuất Vision có định dạng hợp lệ: chặn cả ca đúng (bộ nhớ quy đổi cent/đô la của ADR-024).
+  - Ngưỡng tương đối so với template đứng đầu: chặn các ca đúng có điểm 0,48–0,62 khi ảnh khớp mạnh một template khác.
+- **Hệ quả**:
+  - Phát lại Mức 0 trên 33 job Vision tổng quát đã lưu: trường đúng 34/66 → 36/66, không trường nào tệ đi (RSTZNZ IN 0 → 7380.00; Q7KTJ1 IN → 7390.00; H24TC0 OUT 4584 → 4884.10).
+  - `eval/replay.py` không đổi số (dữ liệu cũ phần lớn thiếu bản đọc mọi dòng).
+  - Ngưỡng 0,4 đặt trên 19 trường; cần đo lại khi có thêm ảnh lạ.
+  - Code: `pipeline/run.py` (`memory_similarity`, `apply_row_memory`), `pipeline/learned.py`, `learning/service.py`, `eval/replay.py`. Test: `tests/test_row_memory.py`.
+
+## ADR-038 — Chọn nhà cung cấp Vision theo cấu hình (Anthropic hoặc OpenAI)
+
+- **Trạng thái**: Accepted · 2026-12-14
+- **Thay thế**: — (mở rộng ADR-013, giữ nguyên cổng 3 lớp)
+- **Bối cảnh**: Vision chỉ gọi được Claude qua `SPECSNAP_ANTHROPIC_API_KEY`. Người vận hành muốn dùng key OpenAI nếu có. Các phép đo ngày 2026-12-14 dùng tài khoản ChatGPT cá nhân qua Codex CLI trong script ngoài Git; cách này không hợp cho dịch vụ (điều khoản gói cá nhân, dữ liệu khách hàng, phiên đăng nhập trên máy chủ, token lẫn ngữ cảnh agent).
+- **Quyết định**:
+  - Thêm `SPECSNAP_VISION_PROVIDER` = `anthropic` (mặc định) | `openai`. Mỗi lúc một máy chủ dùng một nhà cung cấp.
+  - OpenAI dùng **API key** (`SPECSNAP_OPENAI_API_KEY`), Responses API, model bắt buộc khai báo (`SPECSNAP_OPENAI_VISION_MODEL`; thiếu thì dịch vụ không khởi động), tùy chọn `SPECSNAP_OPENAI_BASE_URL` cho endpoint tương thích. Không hỗ trợ đăng nhập tài khoản ChatGPT/Codex cá nhân.
+  - Cổng gửi ảnh giữ nguyên: công tắc tổng `allow_external_llm` + key của nhà cung cấp đang chọn + tổ chức không tắt.
+  - Hai reader dùng chung lời nhắc, cách chuẩn bị ảnh, kiểm chứng cục bộ và cách ghi usage theo từng lần gửi HTTP (ADR-028). Usage OpenAI đọc `input_tokens`/`output_tokens` (hoặc `prompt_tokens`/`completion_tokens` với endpoint tương thích Chat Completions).
+  - OpenAI được cấp ngân sách token đầu ra gấp 4 lần Anthropic vì model suy luận tính cả token suy nghĩ.
+- **Phương án đã cân nhắc**:
+  - Dùng tài khoản ChatGPT/Codex cá nhân qua CLI: không cần key nhưng không đúng mục đích gói cá nhân, chậm, phụ thuộc phiên đăng nhập.
+  - Chọn nhà cung cấp theo từng tổ chức: linh hoạt hơn nhưng cần lưu nhiều key và chính sách dữ liệu riêng; để sau khi có nhu cầu thật.
+  - Gọi song song cả hai nhà cung cấp để đối chiếu: gấp đôi chi phí; để sau.
+- **Hệ quả**:
+  - Thêm extra `openai` trong `pyproject.toml`; Dockerfile hiện `pip install .` không kèm extra nào, nên bản Docker chưa có Vision lẫn OCR.
+  - Kết quả và độ chính xác giữa hai nhà cung cấp chưa đo; token hai bên không so trực tiếp được.
+  - Code: `pipeline/vision.py`, `pipeline/vision_http.py`, `core/config.py`, `worker/runner.py`. Test: `tests/test_vision_openai.py`.
+
+## ADR-037 — Nhận dạng khi tiêu đề bị cắt và đọc cột có chữ dạng điểm ảnh
+
+- **Trạng thái**: Accepted · 2026-12-14
+- **Thay thế**: Một phần ADR-013 về đường đọc mặc định của Keno và ADR-027 về điều kiện dùng tiêu đề khi matcher chưa chọn được loại.
+- **Bối cảnh**: Trong [13 ảnh đối chứng](progress/log/2026-12-14-codex-real-image-eval.md), LoL mất một IN vì sai tiền tố nhãn và một ảnh đi nhánh tổng quát do hai template gần điểm. Với ba ảnh Keno, OCR toàn ảnh bỏ sót chữ số nhỏ, còn Vision không đề xuất đúng trọn cặp.
+- **Quyết định**: Giữ ngưỡng chung. Cho phép profile khai báo hậu tố và nhãn dòng ngay trên để tìm lại một ô số duy nhất. Khi matcher chưa chọn được loại, xét cả tiêu đề tách đôi và tổ hợp dấu hiệu của profile. Chỉ dùng ứng viên khác vị trí đầu nếu mơ hồ, chênh dưới 0,08, tiêu đề duy nhất và trích sạch cả cặp.
+- **Đọc cột**: Với `pixel_column`, xác định tiêu đề, hai đường phân cột và dải sáu hàng. Đọc lại hai ô đã chỉ định bằng RapidOCR. Cần ít nhất ba lần đọc trùng chuỗi đúng định dạng, mỗi lần ≥ 0,70 và có lần ≥ 0,80. Bỏ cả cặp nếu có phương án khác hợp lệ lặp lại hoặc đạt ≥ 0,90. Không lưu ảnh ô. Nếu thiếu cặp ở pha học, dùng nhánh Vision cũ. Ở `auto`, giữ lại để duyệt.
+- **Phương án đã cân nhắc**: Hạ ngưỡng toàn cục dễ ghép nhầm dòng ở các nhãn khác. Lấy số Vision làm kết quả OCR làm sai điều kiện chuỗi ở ADR-036.
+- **Hệ quả**: Lưu thêm dấu ô trong `text_lines`, loại chúng khi tính dấu vân tay. `weak_row_anchor`, `column_position` và `title_anchor` đều chặn tự duyệt. Khi không đủ bằng chứng chữ độc lập, số chỉ dùng để người xem kiểm tra. Giữ nguyên chuẩn hóa và quy tắc làm tròn hiện có. Replay lịch sử không thể tái tạo OCR ô từ dữ liệu chỉ có chữ.
+
+---
+
+## ADR-036 — Bằng chứng OCR trước review và chuỗi xác nhận độc lập
+
+- **Trạng thái**: Accepted · 2026-12-14
+- **Thay thế**: Phần ngưỡng và lịch sử trong ADR-032, cách tính chuỗi, chạy bóng và giới hạn tự duyệt của ADR-035.
+- **Bối cảnh**: [Kiểm duyệt ngày 14/12](progress/log/2026-12-14-codex-template-gate-audit.md) phát hiện đề xuất Vision, review cũ và một số lần sửa không định vị được có thể làm sai tiến độ. Dữ liệu 5/5 cũ chưa lưu bằng chứng từ lần trích ban đầu.
+- **Quyết định**: Lưu riêng kết quả OCR trước review của hai ô khác nhau, nguồn, phiên bản, hash của quy tắc đang áp dụng và đợt học. Chỉ tăng chuỗi khi người dùng xác nhận đúng cả cặp trên SHA-256 chưa có mẫu trong kho, theo thứ tự ghi review. Bỏ qua xác nhận trùng, đề xuất Vision, kết quả gắn sang template khác và kết quả xử lý lại. Mặc định cần 10/10. Quản trị viên có thể tăng lên tối đa 50/50. Đổi ngưỡng đặt lại chuỗi.
+- **Sửa số**. Ngắt chuỗi trước khi thử học, kể cả khi không định vị được ô. Trong `auto` hoặc `relearning`, bắt đầu lại từ 0/3. Để khôi phục `auto`, cần ba dự đoán đúng liên tiếp trên ảnh mới sau lần sửa gần nhất. Kết quả cũ vẫn nhận review cho chính ảnh đó. Worker kiểm tra lại trạng thái trước khi ghi kết quả tự duyệt.
+- **Chọn nhánh**. Ảnh hỏng kết thúc bằng `completed` và `rejected`, từ chối review. Với template OCR, chạy Vision khi học hoặc khi lấy mẫu kiểm tra. Ở `auto`, yêu cầu khớp loại trực tiếp, đúng hai ô, đủ độ tin cậy OCR và không có cờ nghi vấn. Tạm dùng ngưỡng 0,92 nếu profile chưa đặt, trung vị góc chữ trên 15° từ ít nhất ba dòng để yêu cầu review. Cũng yêu cầu review nếu dòng gộp nhiều nhãn hoặc thiếu dấu thập phân vốn luôn xuất hiện trong chuỗi đã xác nhận.
+- **Phương án đã cân nhắc**: Đếm lại lịch sử từ `fields` đã bị thay đổi sau review dễ dùng chính đáp án làm bằng chứng. Giữ trạng thái 5/5 cũng cho phép bỏ qua ngưỡng mới.
+- **Hệ quả**: Migration 0007 đưa template còn hoạt động về `learning`, lưu bộ đếm cũ trong `settings.before_0007`, giữ mẫu, phiên bản và quy tắc đã học. Cần thêm lượt Vision để xác nhận lại. Hạ schema không tự khôi phục trạng thái tự duyệt cũ. Phải đánh giá lại cổng trên ảnh thực tế chưa dùng để học.
+
+---
+
+## ADR-035 — Hai pha theo template: `learning` có Vision, `auto` chỉ OCR và tự duyệt
+
+- **Trạng thái**: Accepted · 2026-12-14 · Thay một phần bởi ADR-036
+- **Thay thế**: phần tự duyệt của ADR-019 (đồng thuận OCR + Vision). Phần chạy bóng của ADR-019 giữ nguyên. Ngưỡng mặc định 5/5 của ADR-016/ADR-032 đổi thành 10/10.
+- **Bối cảnh**:
+  - Pipeline v1 luôn trả `needs_review`; trạng thái `auto` chưa có tác dụng.
+  - Người dùng muốn Vision chỉ tốn chi phí khi một mẫu màn hình còn đang học. Khi mẫu đã được xác nhận đủ, chỉ cần OCR.
+  - Môi trường triển khai luôn có key Vision và `allow_external_llm` bật.
+  - Đo trên DB dev (213 ảnh khác nhau đã review): ảnh dùng template OCR, OCR đọc đủ IN/OUT, không có cờ locator/định dạng/Vision/khớp mơ hồ và không có `rounding_unknown` chiếm 126/213 (59%). Trong số đó 124/126 (98,4%) đúng với số người dùng xác nhận.
+- **Quyết định**:
+  1. **`learning` / `relearning`**: OCR trích theo template như cũ. Nếu có Vision, đọc thêm mọi dòng bằng Vision (`read_rows`) và chấm đồng thuận như chạy bóng ADR-019. Kết quả luôn `needs_review`, `confirmation_reason = learning`. Seed chưa có bản ghi DB được coi là `learning`.
+  2. **Chỉ lần xác nhận mà quy tắc OCR trích đúng mới được tính.** Một `confirm` chỉ được đếm khi cả IN và OUT đang hiển thị do OCR đọc (không có lý do `vision_proposed`) và template có rule OCR. Xác nhận số do Vision đề xuất ghi `confirm_vision`, không được tính vào k.
+  3. **Ảnh trùng không được đếm.** Ảnh có cùng SHA-256 với một mẫu tốt đã có của template vẫn được lưu mẫu nhưng không ghi vào `recent_outcomes`.
+  4. **Lên `auto`**: `learning` cần k/n = **10/10** (mặc định mới). `relearning` cần **3/3** (`settings.relearn_k` / `relearn_n`).
+  5. **Người dùng sửa số khi template đang `auto` hoặc `relearning`**: học từ lần sửa như cũ, template chuyển sang `relearning` (không về `learning`). Template đang `learning` vẫn ở `learning`.
+  6. **`auto`**: không gọi Vision. Ảnh được `accepted` khi đủ cả các điều kiện tối thiểu:
+     - template OCR khớp trực tiếp (theo `label`, hoặc matcher chọn thẳng; không qua `title_anchor` / `rivals_agree` / `shared_labels`);
+     - OCR đọc được cả IN và OUT ở hai ô khác nhau;
+     - không có cờ nào trên trường, kể cả `rounding_unknown` (`clean_extraction` không cho phép lý do nào).
+
+     Khi đó `fields.*.status = accepted`, `result = {in, out, source: "auto"}`, không cần xác nhận. Không đạt → `needs_review`, `confirmation_reason = low_confidence`.
+  7. **Mẫu kiểm tra ngẫu nhiên**: tỉ lệ `SPECSNAP_AUDIT_RATE` (mặc định 0.05) ảnh lẽ ra `accepted` được giữ ở `needs_review`, `confirmation_reason = audit_sample`, và có thêm Vision đọc mọi dòng để đối chiếu.
+- **Phương án đã cân nhắc**:
+  - Sửa khi `auto` thì ở lại `auto` sau khi học: quy tắc mới chưa được kiểm chứng trên ảnh mới mà đã tự duyệt.
+  - Sửa khi `auto` thì về `learning` 10/10: an toàn nhưng chậm; chọn `relearning` 3/3 làm trung gian.
+  - Tự duyệt khi OCR + Vision đồng thuận (ADR-019): vẫn tốn Vision cho mọi ảnh.
+- **Hệ quả**:
+  - Ràng buộc nghiệp vụ giữ nguyên: số `accepted` luôn do OCR đọc; loại màn hình lần đầu gặp không thể `accepted` (phải qua 10 lần xác nhận OCR đúng).
+  - Còn 2 ca sai lọt bộ kiểm tra trên dữ liệu dev (dòng OCR gộp hai nhãn ở `red_table`; OCR mất dấu thập phân ở một template học). Cần thêm kiểm tra dòng nhiều nhãn và độ lớn so với mẫu cũ.
+  - Template đang có trong DB giữ `settings.n/k` đã lưu (5/5); muốn áp 10/10 cần đặt lại qua `PUT /v1/admin/templates/{id}/settings`. Template đã `auto` từ trước sẽ tự duyệt ngay sau khi triển khai.
+  - Code: `pipeline/run.py` (cổng `auto`, Vision khi học, mẫu kiểm tra), `learning/service.py` (đếm, `relearning`), `core/config.py`, `worker/runner.py`. Tài liệu: API.md, PIPELINE.md §0.
 
 ## ADR-034 — Webhook GoScan qua SQLite outbox
 
@@ -81,7 +201,7 @@ Job kết thúc và thông báo được ghi chung một giao dịch để phụ
 
 ## ADR-032 — Cấu hình học khi dịch vụ đang chạy
 
-- **Trạng thái**: Accepted · 2026-12-08.
+- **Trạng thái**: Accepted · 2026-12-08 · Thay một phần bởi ADR-036
 - **Bối cảnh**: khách hàng cần tạm dừng học nhưng vẫn duyệt được IN/OUT. Ngưỡng xác nhận nằm trong template dùng chung giữa các tổ chức theo ADR-010.
 - **Quyết định**: scope `admin` đặt công tắc của tổ chức sở hữu key. Cấu hình thiếu được hiểu là bật. Khi tắt, review vẫn lưu đáp án, bỏ qua học OCR/Vision và bỏ khóa nhóm dùng đối chiếu đáp án hiện tại. Review mới sau khi bật được học theo quy trình bình thường. Scope riêng `templates:configure` cấp qua CLI cho phép chỉnh ngưỡng dùng chung, với cửa sổ tối đa 50 lượt theo lịch sử đang lưu. Thay đổi ngưỡng có hiệu lực ở lượt củng cố kế tiếp.
 - **Phương án đã cân nhắc**: ngưỡng riêng theo khách hàng cần tách lịch sử và trạng thái template. Cấp quyền chỉnh ngưỡng chung cho mọi admin tổ chức sẽ cho phép một khách đổi chính sách của khách khác.
@@ -195,7 +315,7 @@ Job kết thúc và thông báo được ghi chung một giao dịch để phụ
 
 ## ADR-027 — Tiêu đề màn hình của seed cứu ca matcher bỏ cuộc sát ngưỡng
 
-- **Trạng thái**: Accepted · 2026-12-07. Bổ sung ADR-015 và ADR-018.
+- **Trạng thái**: Thay một phần bởi ADR-037 · 2026-12-07. Bổ sung ADR-015 và ADR-018.
 - **Bối cảnh**: Màn TERMINAL AUDIT (keno, font điểm ảnh): OCR không đọc ra chữ số nào, chỉ đọc nhãn và tiêu đề (`TERHINAL AUDIT`). Matcher xếp seed `keno` đứng đầu nhưng điểm 0.53–0.68 < 0.7, nên ảnh rơi về Vision tổng quát. Không có template nên review luôn `unlocalized`, không học được gì (kể cả bộ nhớ dòng Vision và cách làm tròn). Người dùng sửa OUT (bỏ phần lẻ) lần nào cũng gặp lại lỗi cũ: 10 review trên DB dev và eval. `screen.title_anchor` có trong mọi profile seed nhưng chưa code nào dùng.
 - **Quyết định**:
   1. Khi matcher bỏ cuộc (dưới ngưỡng hoặc mơ hồ), xét **ứng viên đứng đầu**. Nếu đó là seed, điểm ≥ `TITLE_FLOOR` (0.5), và một dòng OCR khớp mờ **trên cả dòng** (≥ `ANCHOR_MIN` 0.85) với một `title_anchor` của seed đó → dùng seed. Trường gắn `title_anchor`, kèm check `title_anchor`.
@@ -591,7 +711,7 @@ Job kết thúc và thông báo được ghi chung một giao dịch để phụ
 - **Hệ quả / rủi ro**: Chỉ phủ ảnh còn thấy QR (7/24 mẫu hiện có); tem bị cắt khỏi khung hoặc không có QR vẫn dựa vào ADR-012. Khung số máy là ước lượng (nới 1× bề rộng QR sang hai bên). Đối chiếu `off` vs `on` trên 24 ảnh: giá trị/trạng thái không đổi (3 ảnh lol bị che).
 
 ## ADR-013 — Vision LLM đề xuất IN/OUT cho nhãn mà OCR cục bộ không đọc được (keno); ảnh được phép gửi ra ngoài
-- **Trạng thái**: Accepted · 2026-12-03 (chủ dự án: "các ảnh publish được gửi ra ngoài" → trả lời Q-005 theo hướng cho phép)
+- **Trạng thái**: Thay một phần bởi ADR-037 · 2026-12-03 (chủ dự án: "các ảnh publish được gửi ra ngoài" → trả lời Q-005 theo hướng cho phép)
 - **Cụ thể hóa**: nguồn OCR B (ADR-008, Proposed) và Bước 4c của [ADR-010](#adr-010--nhận-dạng-loại-màn-hình-từ-ảnh-không-cần-nhãn--học-mẫu-từ-xác-nhận-của-người-dùng)
 - **Bối cảnh**: OCR cục bộ (RapidOCR) không đọc được số font điểm ảnh của keno; Vision LLM đọc được.
 - **Quyết định**:

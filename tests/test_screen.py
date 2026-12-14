@@ -40,3 +40,26 @@ def test_pipeline_rejects_blurry_image() -> None:
     flat = np.full((600, 800, 3), 120, np.uint8)
     out = run_mod.run_pipeline(_png(flat), "lol")
     assert out.decision == "rejected" and "too_blurry" in out.reject_reasons
+
+
+def test_quality_gate_runs_before_stub_fallbacks() -> None:
+    """Không nhãn + tắt match_select, hoặc nhãn cần Vision mà cổng đóng: vẫn loại ảnh hỏng."""
+    flat = _png(np.full((600, 800, 3), 120, np.uint8))
+    for label, select in ((None, False), ("keno", False), (None, True)):
+        out = run_mod.run_pipeline(flat, label, match_select=select)
+        assert out.decision == "rejected", (label, select)
+        assert out.reject_reasons == ["too_blurry"]
+        assert out.confirmation_required is False
+
+
+def test_quality_gate_rejects_undecodable_bytes() -> None:
+    out = run_mod.run_pipeline(b"not an image", None)
+    assert out.decision == "rejected" and out.reject_reasons == ["unreadable_image"]
+
+
+def test_stub_fallback_reports_quality_for_good_image() -> None:
+    rng = np.random.default_rng(0)
+    noisy = _png(rng.integers(0, 255, (600, 800, 3), dtype=np.uint8))
+    out = run_mod.run_pipeline(noisy, None, match_select=False)
+    assert out.decision != "rejected"
+    assert set(out.quality) == {"blur", "glare"}

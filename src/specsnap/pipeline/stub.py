@@ -22,6 +22,7 @@ class PipelineOutput:
     final: dict[str, Any] | None = None
     text_lines: list[dict[str, Any]] | None = None
     profile_source: str | None = None
+    ocr_prediction: dict[str, Any] | None = None
     # ADR-019 (chạy bóng): Vision đọc mọi dòng + kết quả chấm đồng thuận; không đổi `decision`.
     vision: dict[str, Any] | None = None
     shadow: dict[str, Any] | None = None

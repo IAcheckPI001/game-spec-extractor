@@ -77,6 +77,36 @@ def test_apply_row_memory_conflict_keeps_proposal() -> None:
     assert not check["passed"]
 
 
+def test_row_memory_ignores_templates_of_other_screens() -> None:
+    """ADR-039 (job RSTZNZ): bộ nhớ `CASH IN` của meters (giống 0,37) từng thay 7380.00 bằng 0."""
+    info = {"seed:lol": TemplateInfo("t", "auto", LOL)}
+    far = _generic_fields()
+    check = run.apply_row_memory(far, LOL_ROWS, info, [], {"seed:lol": 0.37})
+    assert (far["in"]["value"], far["out"]["value"]) == (356200, 268179)  # giữ đề xuất Vision
+    assert "vision_row_memory" not in far["in"]["reasons"]
+    assert "bỏ 1 template khác loại màn hình" in check["detail"] and not check["passed"]
+    near = _generic_fields()
+    run.apply_row_memory(near, LOL_ROWS, info, [], {"seed:lol": run.ROW_MEMORY_MIN_SIM})
+    assert (near["in"]["value"], near["out"]["value"]) == (3562, 2681)
+    unknown = _generic_fields()  # không đo được điểm → không được cấp bộ nhớ
+    run.apply_row_memory(unknown, LOL_ROWS, info, [], {})
+    assert unknown["in"]["value"] == 356200
+
+
+def test_memory_similarity_scores_vision_only_templates(monkeypatch: Any) -> None:
+    from specsnap.pipeline.fingerprint import compute
+
+    lines = [tl("TOTAL DROP BOX", 0, 0), tl("356200", 300, 0), tl("TOTAL HANDPAYS", 0, 40)]
+    monkeypatch.setattr(run, "load_fingerprint_store", lambda: {})
+    info = {
+        "vision:a": TemplateInfo("a", "learning", LOL, fingerprint=compute(lines)),
+        "vision:b": TemplateInfo("b", "learning", LOL),  # thiếu dấu vân tay
+        "vision:c": TemplateInfo("c", "learning", None, fingerprint=compute(lines)),  # không nhớ
+    }
+    sims = run.memory_similarity(lines, info)
+    assert sims == {"vision:a": 1.0}
+
+
 class GenericVision:
     """Vision giả: đọc tổng quát trả số cent, đọc mọi dòng trả các dòng lol."""
 
@@ -90,6 +120,8 @@ class GenericVision:
 def test_generic_path_uses_row_memory_without_shadow(monkeypatch: Any) -> None:
     lines = [tl("TOTAL DROP BOX", 0, 0), tl("356200", 300, 0), tl("3562", 300, 40)]
     monkeypatch.setattr(run, "load_fingerprint_store", lambda: {})
+    # Kho rỗng để ảnh rơi về Vision tổng quát; điểm giống của seed:lol cho cổng ADR-039 đặt tay.
+    monkeypatch.setattr(run, "memory_similarity", lambda *a, **k: {"seed:lol": 0.6})
     monkeypatch.setattr(run.ocr, "available", lambda: True)
     monkeypatch.setattr(run.ocr, "read_text_lines", lambda image: lines)
     monkeypatch.setattr(run.screen, "decode", lambda image: object())

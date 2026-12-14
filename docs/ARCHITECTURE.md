@@ -1,8 +1,8 @@
 # Kiến trúc hệ thống
 
-> Cập nhật lần cuối: 2026-12-10 · Trạng thái: **Thiết kế và khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
+> Cập nhật lần cuối: 2026-12-14 · ADR-038 · Trạng thái: **Thiết kế và khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
 
-Hai thiết lập runtime dùng cột JSON hiện có. `organizations.settings.learning_enabled` quyết định việc học từ review của tổ chức, mặc định true cho dữ liệu cũ. `screen_templates.settings.k/n` lưu ngưỡng của template dùng chung. Hai endpoint cập nhật các khóa JSON ngay trong SQLite để bảo toàn các thiết lập khác. [ADR-032](DECISIONS.md#adr-032--cấu-hình-học-khi-dịch-vụ-đang-chạy)
+`organizations.settings.learning_enabled` bật học theo tổ chức, mặc định true. Ngưỡng `screen_templates.settings.k/n` dùng chung. API review và đổi ngưỡng dùng `BEGIN IMMEDIATE` trước khi đọc trạng thái để các thao tác kiểm SHA và cập nhật chuỗi diễn ra tuần tự. Worker kiểm lại trạng thái, quy tắc và đợt học khi giữ khóa ghi kết quả. Xem [ADR-036](DECISIONS.md).
 > Liên quan: [API.md](API.md) · [PIPELINE.md](PIPELINE.md) · [LABELS.md](LABELS.md) · [DECISIONS.md](DECISIONS.md)
 >
 > **Lưu trữ theo [ADR-011](DECISIONS.md):** SQLite (file `.db`, WAL) + thư mục ảnh cục bộ; **hoãn Redis, PostgreSQL, MinIO**. Hàng chờ là bảng `extraction_jobs` (bền), worker chạy trong cùng ứng dụng. Chuyển sang PostgreSQL/Redis/S3 khi cần nhiều máy hoặc tải cao (điều kiện ở ADR-011). Các sơ đồ dưới đây: cột `postgres` = SQLite; `redis`/`enqueue`/`pop` = `INSERT status='queued'` và worker claim nguyên tử.
@@ -157,8 +157,10 @@ Từ [ADR-010](DECISIONS.md), mỗi profile nhãn được nạp thành một **
 | status | enum `learning`/`auto`/`relearning`/`disabled` | Vòng đời theo ADR-010; `disabled` + `settings.merged_into` khi bị gộp (`python -m specsnap.cli consolidate-templates`, ADR-018). `settings.vision_spec`: bộ nhớ Vision theo tên dòng ([ADR-019](DECISIONS.md)). `settings.overrides` (chỉ seed): lớp đè FieldSpec học từ review, hiện chỉ khóa `rounding`; `settings.rounding_evidence`: các cách làm tròn còn khả dĩ theo trường ([ADR-020](DECISIONS.md)) |
 | fingerprint | jsonb | Chữ neo/tiêu đề, màu chủ đạo, tỉ lệ khung, chữ ký cấu trúc, hình học tương đối |
 | embedding | blob, null | Tùy chọn cho so khớp loại màn hình (tính độ tương đồng trong ứng dụng; không dùng pgvector) |
-| settings | jsonb | `n`, `k`, `audit_rate`, `match_accept` (mặc định `n=5, k=5, audit_rate=0.05–0.10`) |
-| recent_outcomes | jsonb | Cửa sổ `n` kết quả gần nhất (`confirmed`/`corrected`) để tính chuyển `auto` |
+| settings | jsonb | `k = n`, mặc định 10. `qualified_after` ghi ngưỡng lúc lên `auto`. `decimal_fields` ghi các trường luôn thấy dấu thập phân. `before_0007` lưu lịch sử cũ, không trả qua admin. |
+| recent_outcomes | jsonb | Tối đa 50 sự kiện. `correct` khi sửa ngắt chuỗi, `confirm` khi OCR đúng cả cặp trên SHA mới. |
+| learning_epoch | integer | Tăng khi ngắt chuỗi, đổi ngưỡng hoặc thay quy tắc qua bộ học. |
+| ocr_rule_hash | text, null | SHA-256 của nguồn, phiên bản và quy tắc trường có hiệu lực khi xác nhận. |
 | created_at, updated_at | timestamptz | |
 
 ### `template_versions`
@@ -215,6 +217,7 @@ Khi cần phân biệt ô trùng số, bộ học dùng `image_sha256` và `org_
 |---|---|---|
 | job_id | PK, FK | |
 | fields | jsonb | `{in: {...}, out: {...}}` — xem schema `Field` trong [API.md](API.md#field) |
+| ocr_prediction | jsonb, null | Bằng chứng OCR lần đầu gồm nguồn, hash quy tắc, đợt học, giá trị và trường có dấu thập phân. Giữ nguyên khi review hoặc xử lý lại. Migration 0007 để trống cho job cũ. |
 | checks | jsonb | Danh sách kiểm chứng |
 | quality | jsonb | Điểm chất lượng ảnh |
 | reject_reasons | text[] | |
@@ -222,7 +225,7 @@ Khi cần phân biệt ô trùng số, bộ học dùng `image_sha256` và `org_
 | timings_ms | jsonb | Thời gian từng bước |
 | artifacts | jsonb | Object key của ảnh nắn, ảnh crop |
 | final | jsonb, null | Giá trị cuối khách nên dùng `{in, out, source: "auto"\|"human"}`; điền khi `accepted` hoặc sau review |
-| text_lines, profile_source | jsonb / text, null | Dòng OCR cụm chính + profile đã dùng (migration 0002, để học) |
+| text_lines, profile_source | jsonb / text, null | Dòng OCR cụm chính và profile đã dùng. Ô đọc lần hai có thêm `cell = [tên cột, chỉ số hàng]` trong JSON theo ADR-037. Không tính ô này vào dấu vân tay. Dữ liệu cũ vẫn đọc được |
 | screen_group_key | text, null | SHA-256 của tập nhãn chữ OCR chuẩn hóa, có chỉ mục để tìm review cùng nhóm. Migration 0004 bổ sung khóa cho kết quả đã được người dùng duyệt và còn đủ nhãn. |
 | vision | jsonb, null | Vision đọc mọi dòng `{screen_title, rows, in_guess, out_guess}` khi chạy bóng ([ADR-019](DECISIONS.md), migration 0003) — học bộ nhớ tên dòng khi có review |
 | shadow | jsonb, null | Kết quả chấm đồng thuận lúc xử lý (`rules`, `agree`, `would_accept`, `values`, `template_status`) — không đổi `decision`; `python -m specsnap.cli shadow-report` |
@@ -318,6 +321,7 @@ Volume chứa `data/specsnap.db` và `data/objects/` phải bền vững (mount 
 - `image_url`: chỉ `https`, chặn IP nội bộ/metadata (chống SSRF), timeout 10s, giới hạn dung lượng.
 - Webhook: ký HMAC-SHA256 bằng secret dùng chung với đầu nhận GoScan, lọc theo tổ chức và khóa live.
 - Gửi ảnh ra Vision LLM bên ngoài chỉ khi `organizations.settings.allow_external_llm = true` (áp dụng cả cho đề xuất ở màn hình lạ và phân tích lý do sai sau khi khách sửa số, [ADR-010](DECISIONS.md)).
+- Nhà cung cấp Vision chọn ở cấp máy chủ bằng `SPECSNAP_VISION_PROVIDER` (`anthropic` mặc định, hoặc `openai`), luôn bằng API key của tổ chức vận hành; không dùng tài khoản ChatGPT/Codex cá nhân ([ADR-038](DECISIONS.md)). Hai nhà cung cấp dùng chung lời nhắc, kiểm chứng cục bộ và bảng `vision_calls`/`usage_events`.
 - Kho template dùng chung chỉ chứa **quy tắc** (fingerprint, FieldSpec), không chứa ảnh; ảnh/`text_lines` của mẫu thuộc org nguồn và theo chính sách lưu ([ADR-009](DECISIONS.md)). `template_samples.truth` không bao giờ được dùng để điền kết quả cho job khác.
 
 ## 7. Cấu hình (biến môi trường)
@@ -334,7 +338,8 @@ Volume chứa `data/specsnap.db` và `data/objects/` phải bền vững (mount 
 | `SPECSNAP_WORKER_CONCURRENCY` | `2` | |
 | `SPECSNAP_JOB_TIMEOUT_S` | `60` | |
 | `SPECSNAP_MATCH_SELECT` | `false` | Luồng chỉ-có-ảnh ([ADR-015](DECISIONS.md)) |
-| `SPECSNAP_CONFIDENCE_SHADOW` | `false` | Chấm tin cậy chạy bóng: thêm một lượt Vision / ảnh khi cổng Vision mở; ghi "lẽ ra tự duyệt", không đổi quyết định ([ADR-019](DECISIONS.md)) |
+| `SPECSNAP_CONFIDENCE_SHADOW` | `false` | Ghi đối chiếu Vision. Template OCR `auto` ngoài mẫu kiểm tra luôn bỏ qua Vision. |
+| `SPECSNAP_AUDIT_RATE` | `0.05` | Tỉ lệ lấy mẫu từ ảnh `auto` đủ điều kiện. |
 | `SPECSNAP_ENABLE_UI` | `true` | Phục vụ giao diện kiểm thử tĩnh tại `/ui` ([API.md §10](API.md)); tắt ở môi trường production |
 | `SPECSNAP_OCR_B_PROVIDER` | `none` / `anthropic` / `openai` | |
 | `SPECSNAP_OCR_B_API_KEY` | (secret) | |

@@ -18,6 +18,15 @@ def available() -> bool:
     return True
 
 
+def recognize_cells(images: list[Any]) -> list[tuple[str, float]]:
+    """Run the same RapidOCR recognizer on pre-segmented cells, without detection."""
+    if not images:
+        return []
+    with _lock:
+        predictions, _ = _get_engine().text_rec(images)
+    return [(str(item[0]), float(item[1])) for item in predictions]
+
+
 def _get_engine() -> Any:
     global _engine
     with _lock:

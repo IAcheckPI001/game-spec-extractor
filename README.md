@@ -4,7 +4,7 @@ Dịch vụ API nhận **ảnh** chụp màn hình máy chơi game, tự nhận 
 
 Người dùng xác nhận hoặc sửa số. Hệ thống học từ đó để lần sau cùng loại màn hình được trích đúng hơn. Xác thực bằng API key kiểu OpenAI: `Authorization: Bearer sk-live-...`.
 
-> **Trạng thái:** Giai đoạn 2/2b. Pipeline v1 chạy thật (RapidOCR, locator, nhận dạng loại màn hình, Vision LLM, vòng học) nhưng **chưa chấm tin cậy chính thức nên kết quả luôn là `needs_review`**. Chi tiết: [STATUS.md](docs/progress/STATUS.md).
+> Cập nhật lần cuối ngày 14/12/2026. Giai đoạn 2/2b có kiểm tra chất lượng ảnh, RapidOCR, Vision và vòng học. Template OCR mặc định cần 10 lần đúng liên tiếp trên các SHA khác nhau để tự duyệt, sau khi sửa cần 3 lần đúng để khôi phục. Xem [trạng thái dự án](docs/progress/STATUS.md).
 
 ## Nguyên tắc cần biết
 
@@ -45,9 +45,11 @@ Sửa `.env`. Ít nhất hãy đổi `SPECSNAP_KEY_PEPPER` thành một chuỗi 
 | `SPECSNAP_JOB_TIMEOUT_S` | `60` | Thời gian tối đa mỗi job. Nên đặt từ 90 trở lên khi bật Vision |
 | `SPECSNAP_RUN_WORKER` / `SPECSNAP_RUN_JANITOR` | `true` | Đặt `false` để chạy worker hoặc janitor tách riêng |
 | `SPECSNAP_MATCH_SELECT` | `false` | `true` cho phép gửi ảnh không có nhãn và chạy pipeline thật |
-| `SPECSNAP_ALLOW_EXTERNAL_LLM` | `false` | Bật Vision LLM (ảnh sẽ rời máy chủ), cần thêm `SPECSNAP_ANTHROPIC_API_KEY` |
+| `SPECSNAP_ALLOW_EXTERNAL_LLM` | `false` | Bật Vision LLM (ảnh sẽ rời máy chủ), cần key của nhà cung cấp đang chọn |
+| `SPECSNAP_VISION_PROVIDER` | `anthropic` | `anthropic` (dùng `SPECSNAP_ANTHROPIC_API_KEY`, `SPECSNAP_VISION_MODEL`) hoặc `openai` (dùng `SPECSNAP_OPENAI_API_KEY`, bắt buộc `SPECSNAP_OPENAI_VISION_MODEL`, tùy chọn `SPECSNAP_OPENAI_BASE_URL`; cài extra `[openai]`). [ADR-038](docs/DECISIONS.md) |
 | `SPECSNAP_STICKER_MASK` | `off` | Tô đen tem QR: `off`, `shadow`, `on` |
-| `SPECSNAP_CONFIDENCE_SHADOW` | `false` | Chấm tin cậy chạy bóng, tốn thêm một lượt Vision cho mỗi ảnh |
+| `SPECSNAP_CONFIDENCE_SHADOW` | `false` | Ghi đối chiếu Vision, bỏ qua ảnh `auto` ngoài mẫu kiểm tra |
+| `SPECSNAP_AUDIT_RATE` | `0.05` | Tỉ lệ ảnh `auto` đủ điều kiện chuyển sang kiểm tra có Vision |
 
 Danh sách đầy đủ nằm trong [env.example](env.example).
 

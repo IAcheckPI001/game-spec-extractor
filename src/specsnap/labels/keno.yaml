@@ -1,6 +1,6 @@
 # Profile nhãn Keno — xem docs/LABELS.md
 label: keno
-version: 1
+version: 2
 status: draft
 display_name: "Keno — Terminal Audit"
 description: >
@@ -10,12 +10,16 @@ description: >
 
 screen:
   title_anchor: ["TERMINAL AUDIT"]
+  # Khi mất tiêu đề, cần đồng thời các dấu hiệu này và tiêu đề cột.
+  supporting_text: ["LEISURE", "PRINT", "TICKET"]
   dominant_color: null
   aspect_ratio: null
 
 fields:
   in:
-    locator: table_cell
+    locator: pixel_column
+    column_rows: 6
+    row_index: 0
     row_anchor: ["CASH IN"]
     exclude_rows: ["CASHPLAY", "CASHWON", "CASHOUT"]
     column_header: "MASTER"
@@ -25,7 +29,9 @@ fields:
     rounding: TBD                     # chưa chốt — docs/OPEN_QUESTIONS.md Q-001
     min: 0
   out:
-    locator: table_cell
+    locator: pixel_column
+    column_rows: 6
+    row_index: 1
     row_anchor: ["CASHOUT", "CASH OUT"]
     exclude_rows: ["CASHPLAY", "CASHWON", "CASH IN"]
     column_header: "MASTER"
@@ -35,7 +41,7 @@ fields:
     rounding: TBD                     # chưa chốt — Q-001
     min: 0
 
-# Nguồn B (ADR-013): OCR cục bộ không đọc được số font điểm ảnh → Vision LLM đề xuất, lớp B
+# Nguồn B (ADR-013): không tách được cả hai ô khi học → Vision LLM đề xuất, lớp B
 # kiểm chứng (định dạng + hai lần đọc độc lập phải đồng thuận). Chỉ chạy khi cổng allow_external_llm bật.
 vision:
   reads: ["original", "enhanced"]

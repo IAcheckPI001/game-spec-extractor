@@ -5,7 +5,9 @@ from sqlalchemy import select
 
 from specsnap.db.base import utcnow
 from specsnap.db.models import ExtractionResult, TemplateSample
+from specsnap.learning.service import load_templates
 from specsnap.pipeline.learned import lines_to_json
+from specsnap.pipeline.run import extract_fields, ocr_prediction
 from specsnap.pipeline.textlines import TextLine
 from tests.conftest import Env
 
@@ -101,17 +103,23 @@ async def test_unknown_screen_learns_template_then_reinforces_to_auto(env: Env) 
     again = await review(env, key, job1, {"values": {"in": 6980, "out": 4684}})
     assert again["learning"]["outcome"] == "reinforced" and again["revision"] == 2
 
-    # 5 lần xác nhận đúng liên tiếp → auto
+    # 10 lần xác nhận OCR đúng liên tiếp trên 10 ảnh khác nhau → auto (ADR-035)
     last: dict[str, Any] = {}
-    for i in range(5):
-        job = await completed_job(
-            env, org, screen(f"{1000 + i}.00", f"{500 + i}.20"), f"learned:{tpl_id}:1"
-        )
-        # số hệ thống trả trong fields để xác nhận
+    for i in range(10):
+        if i:
+            assert last["screen"]["template_status"] == "learning"
+        lines = screen(f"{1000 + i}.00", f"{500 + i}.20")
+        job = await completed_job(env, org, lines, f"learned:{tpl_id}:1")
         async with env.sf() as s:
             res = await s.get(ExtractionResult, job)
             assert res is not None
-            res.fields = {"in": {"value": 1000 + i}, "out": {"value": 500 + i}}
+            store = await load_templates(s)
+            rule = store.learned[0]
+            res.fields = extract_fields(lines, rule.profile())
+            assert [res.fields[k]["value"] for k in ("in", "out")] == [1000 + i, 500 + i]
+            res.ocr_prediction = ocr_prediction(
+                rule.key, rule.profile(), res.fields, store.info[rule.key]
+            )
             await s.commit()
         last = await review(env, key, job, {"confirmed": True})
         assert last["learning"]["outcome"] == "reinforced"

@@ -5,7 +5,7 @@ from tests.conftest import Env
 from tests.test_learning_api import completed_job, review, screen
 
 
-async def test_shared_threshold_requires_operator_and_applies_on_next_confirm(env: Env) -> None:
+async def test_shared_threshold_requires_operator_and_cannot_bypass_ten(env: Env) -> None:
     org = await env.make_org()
     admin = await env.make_key(org_id=org)
     operator = await env.make_key(org_id=org, scopes=["templates:configure"])
@@ -13,7 +13,7 @@ async def test_shared_threshold_requires_operator_and_applies_on_next_confirm(en
     first = await review(env, admin, job, {"values": {"in": 6980, "out": 4684}})
     tid = first["learning"]["template_id"]
     url = f"/v1/admin/templates/{tid}/settings"
-    policy = {"k": 1, "n": 2}
+    policy = {"k": 11, "n": 11}
     assert (await env.client.put(url, headers=env.auth(admin), json=policy)).status_code == 403
     grant = await env.client.post(
         "/v1/admin/api-keys",
@@ -22,6 +22,8 @@ async def test_shared_threshold_requires_operator_and_applies_on_next_confirm(en
     )
     assert grant.status_code == 403
     for bad in [
+        {"k": 5, "n": 5},
+        {"k": 10, "n": 11},
         {"k": 0, "n": 1},
         {"k": 2, "n": 1},
         {"k": 1, "n": 51},
@@ -45,10 +47,21 @@ async def test_shared_threshold_requires_operator_and_applies_on_next_confirm(en
     async with env.sf() as session:
         tpl = await session.get(ScreenTemplate, tid)
         assert tpl is not None and tpl.status == "learning" and "vision_spec" in tpl.settings
-    updated = await review(env, admin, job, {"confirmed": True})
-    assert (
-        updated["learning"]["template_status"] == "auto" and updated["decision"] == "needs_review"
-    )
+        assert tpl.learning_epoch == 1 and tpl.settings["n"] == 11
+    # Xác nhận lại chính ảnh đã học không được đếm (ADR-035: ảnh trùng).
+    again = await review(env, admin, job, {"confirmed": True})
+    assert again["learning"]["template_status"] == "learning"
+    assert again["learning"].get("reason") == "duplicate_image"
+    job2 = await completed_job(env, org, screen("7000.00", "4700.10"), f"learned:{tid}:1")
+    async with env.sf() as session:
+        res = await session.get(ExtractionResult, job2)
+        assert res is not None
+        res.fields = {"in": {"value": 7000}, "out": {"value": 4700}}
+        await session.commit()
+    updated = await review(env, admin, job2, {"confirmed": True})
+    assert updated["learning"]["template_status"] == "learning"
+    assert updated["learning"]["reason"] == "not_ocr_prediction"
+    assert updated["decision"] == "needs_review"
 
 
 async def test_pause_is_org_scoped_and_preserves_human_review(env: Env) -> None:
@@ -83,7 +96,7 @@ async def test_pause_is_org_scoped_and_preserves_human_review(env: Env) -> None:
         res = await session.get(ExtractionResult, job)
         assert res is not None and res.screen_group_key is None
         tpl = await session.get(ScreenTemplate, first["learning"]["template_id"])
-        assert tpl is not None and tpl.recent_outcomes == ["correct"]
+        assert tpl is not None and tpl.recent_outcomes == []
         assert await session.scalar(select(func.count()).select_from(TemplateSample)) == 1
         organization = await session.get(Organization, org)
         assert organization is not None and organization.settings == {

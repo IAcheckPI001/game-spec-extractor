@@ -37,6 +37,8 @@ class Fingerprint:
 
 
 def compute(lines: list[TextLine]) -> Fingerprint:
+    # Second-pass cells do not exist at matching time.
+    lines = [t for t in lines if t.cell is None]
     if not lines:
         return Fingerprint()
     ordered = sorted(lines, key=lambda t: (t.cy, t.x0))

@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specsnap.api import responses as docs
@@ -16,7 +16,7 @@ from specsnap.core.ids import new_id
 from specsnap.core.security import SCOPES, TEMPLATE_SETTINGS_SCOPE, generate_api_key, hash_api_key
 from specsnap.db.base import utcnow
 from specsnap.db.models import ApiKey, Organization, ScreenTemplate
-from specsnap.learning.service import KEEP_OUTCOMES
+from specsnap.learning.service import DEFAULT_N, KEEP_OUTCOMES, required_confirmations
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"], responses=docs.errors(401, 403, 429))
 
@@ -133,7 +133,7 @@ async def list_templates(
     )
     data = []
     for t in rows:
-        n = int(t.settings.get("n", 5))
+        n = required_confirmations(t)
         recent = t.recent_outcomes[-n:]
         data.append(
             {
@@ -143,9 +143,12 @@ async def list_templates(
                 "origin": t.origin,
                 "status": t.status,
                 "window": len(recent),
+                "required_correct": n,
                 "confirmed_correct": recent.count("confirm"),
                 "corrected": recent.count("correct"),
-                "settings": t.settings,
+                "settings": {
+                    key: value for key, value in t.settings.items() if key != "before_0007"
+                },
                 "created_at": iso(t.created_at),
             }
         )
@@ -155,8 +158,8 @@ async def list_templates(
 class TemplateThreshold(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    k: int = Field(ge=1, le=KEEP_OUTCOMES)
-    n: int = Field(ge=1, le=KEEP_OUTCOMES)
+    k: int = Field(ge=DEFAULT_N, le=KEEP_OUTCOMES)
+    n: int = Field(ge=DEFAULT_N, le=KEEP_OUTCOMES)
 
 
 @router.put(
@@ -170,18 +173,24 @@ async def set_template_threshold(
     auth: Auth = Depends(require_scope(TEMPLATE_SETTINGS_SCOPE)),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    if body.k > body.n:
-        raise invalid_param("k phải nhỏ hơn hoặc bằng n", "k")
-    template = await session.scalar(
-        update(ScreenTemplate)
-        .where(ScreenTemplate.id == template_id)
-        .values(settings=func.json_set(ScreenTemplate.settings, "$.k", body.k, "$.n", body.n))
-        .returning(ScreenTemplate.id)
-    )
+    """Đặt số lần đúng liên tiếp, k = n từ 10 đến 50. Đổi ngưỡng bắt đầu học lại từ 0."""
+    if body.k != body.n:
+        raise invalid_param("k phải bằng n", "k")
+    await session.execute(text("BEGIN IMMEDIATE"))
+    template = await session.get(ScreenTemplate, template_id)
     if template is None:
         raise not_found("Không tìm thấy template")
+    if (template.settings.get("k"), template.settings.get("n")) != (body.k, body.n):
+        template.settings = {**template.settings, "k": body.k, "n": body.n}
+        template.settings.pop("decimal_fields", None)
+        template.settings.pop("qualified_after", None)
+        template.learning_epoch += 1
+        template.recent_outcomes = []
+        template.ocr_rule_hash = None
+        if template.status != "disabled":
+            template.status = "learning"
     await session.commit()
-    return {"template_id": template, "k": body.k, "n": body.n}
+    return {"template_id": template.id, "k": body.k, "n": body.n}
 
 
 class LearningSwitch(BaseModel):

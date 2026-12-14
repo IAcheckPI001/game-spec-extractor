@@ -1,14 +1,22 @@
 # Changelog
 
+> Cập nhật lần cuối: 2026-12-14 · ADR-037
+
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), phiên bản theo [SemVer](https://semver.org/). Ghi những thay đổi ảnh hưởng tới **hành vi/hợp đồng của dịch vụ** (API, kết quả trích xuất, nhãn). Tiến độ làm việc hằng ngày ghi ở [docs/progress/log/](docs/progress/log/).
 
 ## [Unreleased]
+
+- LoL v2 khôi phục dòng `TOTAL BILLS IN` khi hỏng tiền tố và xử lý trường hợp hai template gần điểm. Keno v2 đọc hai ô MASTER bằng RapidOCR và có thể dùng Vision khi thiếu cặp lúc học. Các cờ `weak_row_anchor`, `column_position`, `title_anchor` giữ ảnh lại để xác nhận. [ADR-037](docs/DECISIONS.md)
+
+- Sửa chuỗi 10/10 và 3/3 theo [ADR-036](docs/DECISIONS.md). Chỉ tính cặp OCR trước review trên SHA mới. Chặn dự đoán cũ, hạ template khi người dùng sửa sai và bỏ Vision ở `auto` ngoài audit. Migration `0007` đặt lại tiến độ của template đang hoạt động, giữ quy tắc và mẫu.
+- API quản trị thêm `required_correct`, yêu cầu `10 ≤ k = n ≤ 50`. Đổi ngưỡng sẽ học lại. Ảnh bị loại dùng check `quality`, mã `too_much_glare` cho ảnh chói, review trả HTTP 409. Ảnh nghiêng, khớp nhãn sai, nhầm dòng, nghi thiếu dấu thập phân hoặc điểm OCR thấp cần kiểm tra thủ công.
 
 - Webhook GoScan có chữ ký cho job live của tổ chức chỉ định, outbox SQLite, CLI theo dõi và migration 0006. Worker xử lý lỗi lưu theo lượt và bảo vệ kết quả khi một lượt cũ kết thúc muộn.
 
 - Swagger hiển thị schema phản hồi thành công và lỗi của từng API, gồm biên nhận upload, kết quả review, phân trang và định dạng ảnh gốc.
 
 ### Added
+- Vision chọn được nhà cung cấp: `SPECSNAP_VISION_PROVIDER=anthropic` (mặc định) hoặc `openai` với `SPECSNAP_OPENAI_API_KEY`, `SPECSNAP_OPENAI_VISION_MODEL` (bắt buộc), `SPECSNAP_OPENAI_BASE_URL` (tùy chọn). Usage OpenAI được ghi vào `vision_calls`/`usage_events` như Anthropic. Extra mới `[openai]`. [ADR-038](docs/DECISIONS.md)
 - `python -m specsnap.cli consolidate-templates` giờ còn gộp template học về seed khi rule seed đã trích đúng mọi mẫu của nó, và tắt template học có rule không còn trích đúng mẫu nào. Mỗi thay đổi chỉ được giữ khi không ảnh đã review nào đang đúng bị hỏng. Mặc định chạy thử; `--apply` sao lưu DB trước khi sửa. [ADR-033](docs/DECISIONS.md)
 - Swagger và hướng dẫn tích hợp đánh dấu trường bắt buộc của API POST. OpenAPI mô tả file upload bắt buộc và hai dạng payload review.
 - Hai API quản trị đặt ngưỡng k/n cho template dùng chung và bật/tắt học từ review theo tổ chức. Review khi tắt vẫn lưu đủ IN/OUT. [Hướng dẫn tích hợp](docs/TICH_HOP_API.md)
@@ -37,6 +45,10 @@
 - API: `GET /v1/extractions/{id}/artifacts/original` (trả thẳng ảnh gốc; `screen`/`crop_*` chưa có); `GET /v1/extractions` thêm `offset`, `total`, `review_status` và `label=other`.
 
 ### Changed
+- Nhận dạng màn hình khi OCR đọc kém (ADR-040): chữ phụ của profile so gần đúng (chấp nhận `LE1SURE`, `TIOKET`); ở màn hình lạ, tiêu đề do Vision đọc khớp đúng một seed (vd `TERMINAL A` → Keno) thì chuyển sang seed đó, gắn `title_anchor` + `vision_title` và check `vision_title`. Ảnh Keno chụp nguyên khung nay dùng lời nhắc và quy tắc của Keno thay vì Vision tổng quát.
+- Màn hình lạ (Vision tổng quát): bộ nhớ dòng (Mức 0) chỉ lấy từ template có điểm giống màn hình ≥ 0,4, nên tên dòng trùng của loại màn hình khác không còn ghi đè đề xuất Vision (vd IN 7380.00 bị thay bằng 0). [ADR-039](docs/DECISIONS.md)
+- Vòng đời template OCR (ADR-035): template `auto` chỉ chạy OCR và **tự `accepted`** khi khớp trực tiếp và trích sạch (`result.source = auto`); không đạt → `needs_review` (`low_confidence`); 5% ảnh đạt được giữ lại làm `audit_sample` (`SPECSNAP_AUDIT_RATE`). Template `learning`/`relearning` có thêm Vision đọc mọi dòng, `confirmation_reason = learning`. Ngưỡng mặc định `learning → auto` đổi 5/5 → **10/10**; người dùng sửa khi `auto` → `relearning`, cần 3/3 để quay lại. Chỉ xác nhận số do OCR đọc mới được đếm; ảnh trùng SHA-256 không đếm (`learning.reason = duplicate_image`).
+- Quality gate (`blur`/`glare`/giải mã ảnh) chạy **đầu tiên** trong pipeline: ảnh hỏng luôn `rejected` (`too_blurry`, `too_much_glare`, `unreadable_image`), kể cả job trước đây rơi về pipeline giả (không nhãn + tắt `SPECSNAP_MATCH_SELECT`, thiếu OCR, nhãn cần Vision mà cổng đóng). Các job rơi về pipeline giả nay có `quality` thay vì `{}`.
 - `Extraction.label` và bộ lọc `label` dùng **nhãn hiệu lực** (nhãn client gửi, hoặc template seed pipeline đã chọn) thay vì chỉ nhãn client gửi.
 - Thiết kế lưu trữ (ADR-011): dùng SQLite (WAL) + thư mục ảnh cục bộ, hàng chờ trong bảng job; hoãn Redis, PostgreSQL, MinIO. Thêm chính sách dọn dữ liệu và sao lưu định kỳ.
 - Thiết kế API: `label` trong `POST /v1/extractions` chuyển từ **bắt buộc** sang **tùy chọn** (ADR-010). `unknown_label` / `label_mismatch` chỉ xảy ra khi client có gửi `label`.

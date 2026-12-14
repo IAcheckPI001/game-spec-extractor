@@ -12,7 +12,7 @@ import re
 from collections.abc import Callable
 from copy import copy
 from dataclasses import dataclass, field
-from typing import Any, Protocol, cast
+from typing import Any, Protocol, Self, cast
 
 import cv2
 import numpy as np
@@ -88,24 +88,28 @@ def _as_raw(v: Any) -> str | None:
     return s or None
 
 
-class AnthropicVisionReader:
-    """Gọi Claude qua Messages API. Lỗi mạng/API ném ra để pipeline ghi `vision_unavailable`."""
+class MeteredVisionReader:
+    """Phần chung của reader theo nhà cung cấp (ADR-038): gắn usage, đọc IN/OUT, đọc mọi dòng.
 
-    def __init__(self, api_key: str, model: str, *, timeout_s: float = 30.0) -> None:
-        import anthropic
+    Lớp con chỉ cài `_send` (gọi SDK, trả chữ của model). Lỗi mạng/API ném ra để pipeline ghi
+    `vision_unavailable`; mỗi lần gửi HTTP được ghi `vision_calls` qua `vision_http`.
+    """
 
-        from specsnap.pipeline.vision_http import MeteredHttpClient
+    provider = "base"
+    # Model suy luận (OpenAI) tính cả token suy nghĩ vào ngân sách đầu ra.
+    output_budget_factor = 1
 
-        self._client = anthropic.Anthropic(
-            api_key=api_key, timeout=timeout_s, max_retries=1, http_client=MeteredHttpClient()
-        )
+    def __init__(self, model: str) -> None:
         self._model = model
         self._usage: VisionUsage | None = None
 
-    def with_usage(self, usage: VisionUsage) -> "AnthropicVisionReader":
+    def with_usage(self, usage: VisionUsage) -> Self:
         bound = copy(self)
         bound._usage = usage
         return bound
+
+    def _send(self, data: bytes, media: str, system: str, instructions: str, budget: int) -> str:
+        raise NotImplementedError
 
     def _ask(
         self,
@@ -119,31 +123,14 @@ class AnthropicVisionReader:
         from specsnap.pipeline.vision_http import VisionRequest, current_request
 
         data, media = prepare_image(image, variant)
-        content: list[dict[str, Any]] = [
-            {
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": media,
-                    "data": base64.b64encode(data).decode(),
-                },
-            },
-            {"type": "text", "text": instructions},
-        ]
         ctx = VisionRequest(self._usage, operation, variant, self._model) if self._usage else None
         token = current_request.set(ctx)
         try:
-            resp = self._client.messages.create(
-                model=self._model,
-                max_tokens=max_tokens,
-                system=system,
-                messages=cast(Any, [{"role": "user", "content": content}]),
+            text = self._send(
+                data, media, system, instructions, max_tokens * self.output_budget_factor
             )
         finally:
             current_request.reset(token)
-        text = "".join(getattr(b, "text", "") for b in resp.content)
-        if not text.strip():
-            raise ValueError(f"phản hồi rỗng (stop_reason={resp.stop_reason})")
         return parse_json_object(text)
 
     def read(self, image: bytes, instructions: str, *, variant: str = "original") -> VisionReading:
@@ -161,6 +148,120 @@ class AnthropicVisionReader:
         return VisionRows.from_json(
             self._ask(image, ROWS_SYSTEM, ROWS_PROMPT, "original", 4000, "read_rows")
         )
+
+
+class AnthropicVisionReader(MeteredVisionReader):
+    """Claude qua Messages API (ADR-013)."""
+
+    provider = "anthropic"
+
+    def __init__(self, api_key: str, model: str, *, timeout_s: float = 30.0) -> None:
+        import anthropic
+
+        from specsnap.pipeline.vision_http import anthropic_http_client
+
+        super().__init__(model)
+        self._client = anthropic.Anthropic(
+            api_key=api_key, timeout=timeout_s, max_retries=1, http_client=anthropic_http_client()
+        )
+
+    def _send(self, data: bytes, media: str, system: str, instructions: str, budget: int) -> str:
+        content: list[dict[str, Any]] = [
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": media,
+                    "data": base64.b64encode(data).decode(),
+                },
+            },
+            {"type": "text", "text": instructions},
+        ]
+        resp = self._client.messages.create(
+            model=self._model,
+            max_tokens=budget,
+            system=system,
+            messages=cast(Any, [{"role": "user", "content": content}]),
+        )
+        text = "".join(getattr(b, "text", "") for b in resp.content)
+        if not text.strip():
+            raise ValueError(f"phản hồi rỗng (stop_reason={resp.stop_reason})")
+        return text
+
+
+class OpenAIVisionReader(MeteredVisionReader):
+    """Model OpenAI qua Responses API bằng API key (ADR-038); `base_url` cho endpoint khác."""
+
+    provider = "openai"
+    output_budget_factor = 4
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        *,
+        timeout_s: float = 30.0,
+        base_url: str | None = None,
+    ) -> None:
+        import openai
+
+        from specsnap.pipeline.vision_http import openai_http_client
+
+        super().__init__(model)
+        self._client = openai.OpenAI(
+            api_key=api_key,
+            base_url=base_url or None,
+            timeout=timeout_s,
+            max_retries=1,
+            http_client=openai_http_client(),
+        )
+
+    def _send(self, data: bytes, media: str, system: str, instructions: str, budget: int) -> str:
+        url = f"data:{media};base64,{base64.b64encode(data).decode()}"
+        resp = self._client.responses.create(
+            model=self._model,
+            instructions=system,
+            input=cast(
+                Any,
+                [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "input_image", "image_url": url, "detail": "high"},
+                            {"type": "input_text", "text": instructions},
+                        ],
+                    }
+                ],
+            ),
+            max_output_tokens=budget,
+        )
+        text = resp.output_text or ""
+        if not text.strip():
+            detail = getattr(resp.incomplete_details, "reason", None)
+            raise ValueError(f"phản hồi rỗng (status={resp.status}, reason={detail})")
+        return text
+
+
+def build_reader(
+    provider: str,
+    *,
+    anthropic_api_key: str | None,
+    anthropic_model: str,
+    openai_api_key: str | None,
+    openai_model: str | None,
+    openai_base_url: str | None = None,
+    timeout_s: float = 30.0,
+) -> MeteredVisionReader | None:
+    """Reader của nhà cung cấp đang chọn; thiếu key (hoặc model OpenAI) → None (Vision tắt)."""
+    if provider == "openai":
+        if not openai_api_key or not openai_model:
+            return None
+        return OpenAIVisionReader(
+            openai_api_key, openai_model, timeout_s=timeout_s, base_url=openai_base_url
+        )
+    if not anthropic_api_key:
+        return None
+    return AnthropicVisionReader(anthropic_api_key, anthropic_model, timeout_s=timeout_s)
 
 
 # ---------- Lớp B: kiểm chứng cục bộ ----------

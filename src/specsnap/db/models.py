@@ -84,6 +84,8 @@ class ScreenTemplate(Base):
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     recent_outcomes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    learning_epoch: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    ocr_rule_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
@@ -160,6 +162,8 @@ class ExtractionResult(Base):
     screen_group_key: Mapped[str | None] = mapped_column(String(64), index=True)
     # Nguồn: "seed:<nhãn>" | "learned:<template_id>:<version>" | "shared_labels" | "generic" | None
     profile_source: Mapped[str | None] = mapped_column(String(96), nullable=True)
+    # First-pass OCR evidence. Never rewritten by reprocessing a reviewed job.
+    ocr_prediction: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     # ADR-019 (chạy bóng): Vision đọc mọi dòng {screen_title, rows, in_guess, out_guess} — để học
     # bộ nhớ tên dòng khi có review; và kết quả chấm đồng thuận lúc xử lý (không đổi decision).
     vision: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)

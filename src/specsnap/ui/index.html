@@ -167,6 +167,7 @@ const REASONS = {
   label_mismatch: 'Màn hình không khớp nhãn đã chọn',
   too_blurry: 'Ảnh bị nhòe — giữ máy chắc tay, lấy nét lại',
   glare: 'Bị lóa/chói — đổi góc chụp',
+  too_much_glare: 'Bị lóa/chói — đổi góc chụp',
   too_small: 'Chữ quá nhỏ — chụp gần hơn',
   field_not_found: 'Không tìm thấy dòng IN/OUT',
   low_resolution: 'Độ phân giải thấp',
@@ -177,7 +178,7 @@ const OUTCOME = {
   reinforced: ['ok', 'Đã củng cố mẫu.'],
   learned: ['ok', 'Đã học: template được tạo/cập nhật.'],
   linked: ['ok', 'Đã nhận ra loại màn hình đã học: mẫu được gắn vào template đó.'],
-  recorded: ['ok', 'Đã ghi nhận (template seed không tự sửa).'],
+  recorded: ['ok', 'Đã lưu kết quả của ảnh.'],
   unlocalized: ['ok', 'Đã xác nhận IN/OUT. OCR chưa đủ bằng chứng để học quy tắc cho ảnh này.'],
   ambiguous: ['ok', 'Đã xác nhận IN/OUT. Hệ thống sẽ đối chiếu với các ảnh cùng loại để học.'],
   conflict: ['warn', 'Mâu thuẫn với mẫu đã xác nhận: cần người nội bộ xem.'],
@@ -271,7 +272,7 @@ function hintHtml(e, f) {
 function fieldHtml(e, f) {
   const k = f === 'in' ? 'IN' : 'OUT', col = f === 'in' ? 'var(--in)' : 'var(--out)';
   return `<div class="fld"><label><span class="dot" style="background:${col}"></span>${k}</label>` +
-    `<input type="text" data-id="${e.id}" data-f="${f}" class="${fieldCls(e, f)}"${isLocked(e) ? ' readonly' : ''} placeholder="Nhập số" value="${esc(draftVal(e, f))}" inputmode="decimal" autocomplete="off" aria-label="Giá trị ${k}">` +
+    `<input type="text" data-id="${e.id}" data-f="${f}" class="${fieldCls(e, f)}"${isLocked(e) || e.decision === 'rejected' ? ' readonly' : ''} placeholder="Nhập số" value="${esc(draftVal(e, f))}" inputmode="decimal" autocomplete="off" aria-label="Giá trị ${k}">` +
     hintHtml(e, f) + '</div>';
 }
 function actHtml(e) {
@@ -289,6 +290,7 @@ function actHtml(e) {
     : rejected ? '<span class="chip c-bad">Bị từ chối</span>'
     : '<span class="chip c-wait">⚠ Cần kiểm tra</span>';
   const why = rejected && (e.reject_reasons || []).length ? `<div class="rs">${(e.reject_reasons).map(r => esc(REASONS[r] || r)).join('<br>')}</div>` : '';
+  if (rejected) return chip + why;
   return chip + why + `<button class="go" data-ok="${e.id}">${changed ? 'Xác nhận số đã sửa' : 'Xác nhận'}</button>` +
     (editing.has(e.id) ? `<button data-cancel="${e.id}">Hủy</button>` : '') + note;
 }
@@ -481,8 +483,11 @@ async function sendReview(id, body) {
     const learning = res.learning; delete res.learning;
     const i = state.items.findIndex(x => x.id === id); if (i >= 0) state.items[i] = res;
     drafts.delete(id); editing.delete(id);
-    const o = OUTCOME[learning?.outcome] || ['ok', 'Đã lưu.'];
     const why = String(learning?.reason || '');
+    const o = why === 'duplicate_image' ? ['ok', 'Đã lưu. Ảnh trùng SHA nên số lượt đúng giữ nguyên.']
+      : why === 'not_ocr_prediction' ? ['ok', 'Đã lưu. Chưa có đủ bằng chứng OCR để tính lượt đúng.']
+      : why === 'stale_prediction' ? ['ok', 'Đã lưu. Kết quả cũ không được dùng cho đợt học hiện tại.']
+      : OUTCOME[learning?.outcome] || ['ok', 'Đã lưu.'];
     const extra = why.startsWith('forked_from_seed') ? ' Template mẫu nhận nhầm/trả sai: đã tách template học riêng.'
       : why.startsWith('split_after_conflict') ? ' Ảnh khác với mẫu cũ của template đã dùng: đã học template riêng.'
       : why.includes('merged_into_similar') ? ' Đã cập nhật template gần giống thay vì tạo mới.'

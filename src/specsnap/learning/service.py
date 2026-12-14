@@ -4,8 +4,7 @@ Quy tắc bất biến: số khách gửi CHỈ để học; chỉ học khi s�
 (`localize`); template mới/sửa phải trích đúng mọi mẫu đã xác nhận trước đó (hồi quy, không LLM).
 ADR-018: mỗi template nhớ dấu vân tay của các mẫu tốt; số đúng mà template sẵn có trích được →
 gắn mẫu vào template đó (`linked`) thay vì học template trùng.
-Hạn chế v1: chưa dùng `BEGIN IMMEDIATE` (ADR-011 mục 6) — hai review đồng thời trên cùng template
-có thể làm sai `recent_outcomes`.
+API giữ khóa ghi SQLite từ trước khi đọc job để tuần tự hóa review (ADR-036).
 """
 
 from dataclasses import dataclass
@@ -44,6 +43,7 @@ from specsnap.pipeline.learned import (
     TemplateStore,
     apply_overrides,
     lines_from_json,
+    rule_hash,
 )
 from specsnap.pipeline.locators import NUMERIC
 from specsnap.pipeline.match import signals
@@ -57,8 +57,9 @@ from specsnap.pipeline.run import (
 from specsnap.pipeline.textlines import TextLine, group_rows, screen_group_key
 from specsnap.pipeline.vision_rows import VisionRows, learn_spec, predict
 
-DEFAULT_N = 5
-DEFAULT_K = 5
+DEFAULT_N = 10  # ADR-035: learning → auto cần 10/10 lần OCR trích đúng
+DEFAULT_K = 10
+RELEARN_N = 3  # ADR-035: relearning (bị sửa khi đã auto) → auto cần 3/3
 KEEP_OUTCOMES = 50
 ACTIVE_STATUSES = ("learning", "auto", "relearning")
 GOOD_SAMPLES = ("confirmed", "corrected")
@@ -80,13 +81,68 @@ def _push(tpl: ScreenTemplate, what: str) -> None:
     tpl.recent_outcomes = [*tpl.recent_outcomes, what][-KEEP_OUTCOMES:]
 
 
+def required_confirmations(tpl: ScreenTemplate) -> int:
+    """A custom policy may require a longer streak, never fewer than ten."""
+    if tpl.status == "relearning" or (
+        tpl.status == "auto" and tpl.settings.get("qualified_after") == RELEARN_N
+    ):
+        return RELEARN_N
+    return max(DEFAULT_N, int(tpl.settings.get("n", DEFAULT_N)))
+
+
 def _maybe_promote(tpl: ScreenTemplate) -> None:
-    """`learning` → `auto` khi trong n lần gần nhất có ≥ k lần xác nhận đúng (ADR-010 mục 3)."""
-    n = int(tpl.settings.get("n", DEFAULT_N))
-    k = int(tpl.settings.get("k", DEFAULT_K))
-    recent = tpl.recent_outcomes[-n:]
-    if tpl.status == "learning" and len(recent) >= n and recent.count("confirm") >= k:
+    """Require an uninterrupted sequence of first-pass predictions."""
+    if tpl.status not in ("learning", "relearning"):
+        return
+    n = required_confirmations(tpl)
+    if tpl.recent_outcomes[-n:] == ["confirm"] * n:
         tpl.status = "auto"
+        tpl.settings = {**tpl.settings, "qualified_after": n}
+
+
+def _demote(tpl: ScreenTemplate) -> None:
+    """Người dùng sửa số (ADR-035): `auto`/`relearning` → `relearning`; `learning` giữ nguyên."""
+    tpl.learning_epoch = (tpl.learning_epoch or 0) + 1
+    tpl.ocr_rule_hash = None
+    tpl.recent_outcomes = ["correct"]
+    tpl.settings = {
+        k: v for k, v in tpl.settings.items() if k not in ("decimal_fields", "qualified_after")
+    }
+    if tpl.status in ("auto", "relearning"):
+        tpl.status = "relearning"
+    elif tpl.status != "disabled":
+        tpl.status = "learning"
+
+
+async def current_prediction(
+    session: AsyncSession, tpl: ScreenTemplate, prediction: dict[str, Any]
+) -> bool:
+    """Only the exact rule and learning epoch that produced the values can use them."""
+    if tpl.status not in ACTIVE_STATUSES or prediction.get("epoch") != tpl.learning_epoch:
+        return False
+    fields, _ = await _current_fields(session, tpl)
+    if not supported({"fields": fields}):
+        return False
+    if tpl.origin == "seed":
+        source = f"seed:{tpl.name}"
+    else:
+        source = f"learned:{tpl.id}:{await _new_version(session, tpl) - 1}"
+    return prediction.get("source") == source and prediction.get("rule") == rule_hash(
+        source, fields
+    )
+
+
+async def _seen_image(session: AsyncSession, job: ExtractionJob) -> bool:
+    """A reviewed image cannot become fresh evidence by changing jobs or templates."""
+    hit = await session.scalar(
+        select(TemplateSample.id)
+        .join(ExtractionJob, ExtractionJob.id == TemplateSample.job_id)
+        .where(
+            ExtractionJob.image_sha256 == job.image_sha256,  # gồm cả review lại chính job này
+        )
+        .limit(1)
+    )
+    return hit is not None
 
 
 async def _ensure_seed(session: AsyncSession, label: str) -> ScreenTemplate:
@@ -367,8 +423,8 @@ async def load_templates(session: AsyncSession) -> TemplateStore:
             if more:
                 seed_extra[k.name] = tuple(more)
         if k.row is not None:
-            info[k.source] = _info(k.row)
-    # Seed chỉ có locator Vision (vd keno) không nằm trong `known` nhưng vẫn có bộ nhớ Vision
+            info[k.source] = _info(k.row, rule_hash(k.source, k.fields))
+    # Seed chỉ có locator Vision không nằm trong `known` nhưng vẫn có bộ nhớ Vision
     # và lớp đè làm tròn.
     for label, row in (await _seed_rows(session)).items():
         info.setdefault(f"seed:{label}", _info(row))
@@ -379,10 +435,21 @@ async def load_templates(session: AsyncSession) -> TemplateStore:
     return TemplateStore(learned, seed_extra, info)
 
 
-def _info(row: ScreenTemplate) -> TemplateInfo:
+def _info(row: ScreenTemplate, rule: str | None = None) -> TemplateInfo:
     s = row.settings
     overrides = s.get("overrides") if row.origin == "seed" else None
-    return TemplateInfo(row.id, row.status, s.get("vision_spec"), overrides)
+    status = row.status
+    if status == "auto" and (not rule or row.ocr_rule_hash != rule):
+        status = "learning"
+    return TemplateInfo(
+        row.id,
+        status,
+        s.get("vision_spec"),
+        overrides,
+        row.learning_epoch,
+        frozenset(s.get("decimal_fields", [])),
+        Fingerprint.from_dict(row.fingerprint) if row.fingerprint else None,
+    )
 
 
 async def _store_stamp(session: AsyncSession) -> tuple[Any, ...]:
@@ -553,6 +620,8 @@ async def learn_from_review(
         return _outcome("learning_disabled")
     result.screen_group_key = screen_group_key(line["text"] for line in result.text_lines or [])
     out = await _learn_ocr(session, job, result, values, kind, cells)
+    if out.get("reason") in ("duplicate_image", "stale_prediction"):
+        return out
     vision = await _learn_vision(session, job, result, values, out)
     if vision is not None:
         out["vision"] = vision
@@ -644,8 +713,6 @@ async def _learn_vision_only(
     fresh, state = learn_spec(None, vr, values)
     if state != "learned":
         return None
-    shown = {f: result.fields.get(f, {}).get("value") for f in FIELDS}
-    what = "confirm" if all(_exact(shown[f], values[f]) for f in FIELDS) else "correct"
     claimed = [
         t
         for t in await _vision_only_rows(session)
@@ -660,7 +727,6 @@ async def _learn_vision_only(
         for tpl in claimed:
             spec, st = learn_spec(tpl.settings.get("vision_spec"), vr, values)
             tpl.settings = {**tpl.settings, "vision_spec": spec}
-            _push(tpl, what)
             states.append(st)
         job.template_id = claimed[0].id
         return "vision_only:" + ("reset" if "reset" in states else "narrowed")
@@ -672,7 +738,7 @@ async def _learn_vision_only(
         status="learning",
         fingerprint=compute(lines).to_dict() if lines else {},
         settings={"n": DEFAULT_N, "k": DEFAULT_K, VISION_ONLY: True, "vision_spec": fresh},
-        recent_outcomes=[what],
+        recent_outcomes=[],
     )
     session.add(tpl)
     await session.flush()
@@ -696,23 +762,54 @@ async def _learn_ocr(
         tpl = await session.get(ScreenTemplate, source.split(":")[1])
     elif source.startswith("seed:"):
         tpl = await _ensure_seed(session, source.split(":", 1)[1])
-    if tpl is not None and kind == "correct":
+    if tpl is not None:
+        job.template_id = tpl.id
         kinds = [classify(result.fields.get(k, {}), values[k]) for k in FIELDS]
         if all(c == "exact" for c in kinds):
-            kind = "confirm"  # "sửa" ra đúng số máy đã trả = xác nhận (tránh vòng lặp)
-        elif "different" not in kinds:
-            # Cùng chuỗi số máy đọc, chỉ khác cách làm tròn → học cách làm tròn (ADR-020).
-            return await _learn_rounding(session, job, result, tpl, values, lines)
+            kind = "confirm"
+        if kind == "confirm" and await _seen_image(session, job):
+            return _outcome("reinforced", tpl, reason="duplicate_image")
+        if (
+            result.ocr_prediction
+            and job.revision == 1
+            and not await current_prediction(session, tpl, result.ocr_prediction)
+        ):
+            # Never let an old prediction train a newer rule, even through Vision.
+            _add_sample(session, job, result, tpl, "conflict", values)
+            return _outcome("recorded", tpl, reason="stale_prediction")
+        if kind == "correct":
+            # A bad prediction breaks the streak even when no replacement rule
+            # can be derived, or when this review links the job to a different template.
+            _demote(tpl)
+            if "different" not in kinds:
+                return await _learn_rounding(session, job, result, tpl, values, lines)
     sample_status = "confirmed" if kind == "confirm" else "corrected"
-    what = "confirm" if kind == "confirm" else "correct"
 
     # Xác nhận đúng trên template đã có: củng cố, không cần định vị lại (số có thể do Vision đọc).
     if tpl is not None and kind == "confirm":
-        _note_rounding(tpl, result, values)
         _add_sample(session, job, result, tpl, sample_status, values)
-        _push(tpl, what)
+        prediction = result.ocr_prediction
+        if (
+            not prediction
+            or job.revision != 1
+            or prediction.get("source") != source
+            or not all(_exact(prediction.get("values", {}).get(k), values[k]) for k in FIELDS)
+        ):
+            return _outcome("reinforced", tpl, reason="not_ocr_prediction")
+        if tpl.ocr_rule_hash and tpl.ocr_rule_hash != prediction["rule"]:
+            tpl.status = "learning"
+            tpl.recent_outcomes = []
+            tpl.settings = {k: v for k, v in tpl.settings.items() if k != "decimal_fields"}
+        tpl.ocr_rule_hash = prediction["rule"]
+        _note_rounding(tpl, result, values)
+        # Only flag a missing decimal separator when every confirmed raw
+        # reading of this rule contained one. Never infer the missing digits.
+        decimals = set(prediction["decimal_fields"])
+        if "decimal_fields" in tpl.settings:
+            decimals.intersection_update(tpl.settings["decimal_fields"])
+        tpl.settings = {**tpl.settings, "decimal_fields": sorted(decimals)}
+        _push(tpl, "confirm")
         _maybe_promote(tpl)
-        job.template_id = tpl.id
         return _outcome("reinforced", tpl)
 
     if not lines:
@@ -724,8 +821,6 @@ async def _learn_ocr(
     known = await known_templates(session)
     link = find_link(lines, values, known, exclude=tpl.id if tpl else None, cells=cells)
     if link is not None:
-        if tpl is not None:
-            _push(tpl, what)  # template đã dùng vẫn trả sai cho ảnh này
         kt, got = link
         linked_tpl = kt.row if kt.row is not None else await _ensure_seed(session, kt.name or "")
         _add_sample(
@@ -786,8 +881,6 @@ async def _learn_ocr(
     if tpl is not None and tpl.origin == "seed":
         # Seed viết tay không tự sửa (ADR-010). Rule học được tách thành template học riêng
         # (ADR-018): ảnh này và ảnh giống nó sẽ khớp template mới (dấu vân tay gần hơn seed).
-        _push(tpl, what)
-        tpl.status = "learning"
         reason = f"forked_from_seed:{tpl.name}"
     elif tpl is not None:
         if await _regression_ok(session, tpl, fields):
@@ -796,7 +889,6 @@ async def _learn_ocr(
             # Rule mới mâu thuẫn mẫu cũ của template đã dùng → nhiều khả năng ảnh khác loại
             # (khớp nhầm): ghi mẫu conflict cho template cũ, học template riêng cho ảnh này.
             _add_sample(session, job, result, tpl, "conflict", values, located)
-            _push(tpl, what)
             reason = f"split_after_conflict:{tpl.id}"
     if target is None:
         # Template học gần trùng (cùng màn hình, rule cũ không trích được ảnh này) → thêm phiên
@@ -823,8 +915,8 @@ async def _learn_ocr(
     if target is not None:
         version = await _new_version(session, target)
         _add_sample(session, job, result, target, sample_status, values, located)
-        _push(target, what)
-        target.status = "learning"
+        if target is not tpl:
+            _demote(target)
         # Rule mới có thể đọc ô khác → bằng chứng làm tròn cũ (theo ô cũ) không còn chắc đúng.
         target.settings = {k: v for k, v in target.settings.items() if k != ROUNDING_EVIDENCE}
     else:
@@ -835,7 +927,7 @@ async def _learn_ocr(
             status="learning",
             fingerprint=compute(lines).to_dict(),
             settings={"n": DEFAULT_N, "k": DEFAULT_K},
-            recent_outcomes=[what],
+            recent_outcomes=[],
         )
         session.add(target)
         await session.flush()
@@ -945,9 +1037,6 @@ async def _learn_rounding(
     Hồi quy chặt: trường đổi cách làm tròn phải ra ĐÚNG số trên mọi mẫu tốt mà rule cũ trích đúng.
     Không tạo số: chỉ chọn cách làm tròn cho chuỗi máy đã đọc.
     """
-    _push(tpl, "correct")
-    if tpl.status == "auto":
-        tpl.status = "learning"
     job.template_id = tpl.id
     fields, latest_spec = await _current_fields(session, tpl)
     ocr_rule = bool(fields) and supported({"fields": fields})
@@ -1070,6 +1159,7 @@ async def relearn_rounding(session: AsyncSession, apply: bool = False) -> list[d
             "applied": False,
         }
         if apply and changes and ok and not conflicts:
+            _demote(tpl)
             await _apply_rounding(session, tpl, new_fields, latest_spec, changes, "relearn")
             tpl.settings = {**tpl.settings, ROUNDING_EVIDENCE: {f: sorted(ev[f]) for f in FIELDS}}
             row["applied"] = True

@@ -51,8 +51,31 @@ class Settings(BaseSettings):
     # Vision LLM (ADR-013). Công tắc tổng mặc định TẮT: ảnh chỉ rời máy chủ khi bật rõ ràng
     # VÀ có API key VÀ org không tắt (organizations.settings.allow_external_llm, mặc định true).
     allow_external_llm: bool = False
+    # ADR-038: nhà cung cấp Vision của máy chủ. Chỉ dùng API key, không dùng tài khoản cá nhân.
+    vision_provider: Literal["anthropic", "openai"] = "anthropic"
     anthropic_api_key: str | None = None
-    vision_model: str = "claude-sonnet-5-5"
+    vision_model: str = "claude-sonnet-5-5"  # model Anthropic
+    openai_api_key: str | None = None
+    openai_vision_model: str | None = None  # bắt buộc khi chọn openai và có key
+    openai_base_url: str | None = None  # endpoint tương thích OpenAI (tùy chọn)
+
+    @model_validator(mode="after")
+    def validate_vision_provider(self) -> Self:
+        if (
+            self.vision_provider == "openai"
+            and self.openai_api_key
+            and not self.openai_vision_model
+        ):
+            raise ValueError("SPECSNAP_OPENAI_VISION_MODEL is required with vision_provider=openai")
+        return self
+
+    @property
+    def vision_api_key(self) -> str | None:
+        """Key của nhà cung cấp đang chọn (cổng ADR-013)."""
+        if self.vision_provider == "openai":
+            return self.openai_api_key
+        return self.anthropic_api_key
+
     # Mỗi lần gọi (SDK thử lại 1 lần → tối đa ~2×). Các lần đọc chạy song song nên
     # 2 × vision_timeout_s + OCR phải nằm trong job_timeout_s.
     vision_timeout_s: float = 20.0
@@ -63,9 +86,12 @@ class Settings(BaseSettings):
     # Cờ kiểm thử luồng chỉ-có-ảnh (ADR-015): không có nhãn → `match` chọn profile; lạ → Vision.
     match_select: bool = False
 
-    # Chấm tin cậy v1 chạy bóng (ADR-019): Vision đọc mọi dòng trên mọi ảnh (khi cổng Vision mở),
-    # chấm đồng thuận OCR template + Vision, chỉ ghi lại "lẽ ra tự duyệt"; quyết định không đổi.
+    # ADR-036: shadow không gọi Vision cho template auto ngoài audit_sample.
     confidence_shadow: bool = False
+
+    # ADR-035: tỉ lệ ảnh lẽ ra tự duyệt (template `auto`) được giữ lại để người dùng xác nhận,
+    # kèm Vision đọc mọi dòng để đối chiếu (`confirmation_reason = audit_sample`).
+    audit_rate: float = Field(default=0.05, ge=0.0, le=1.0)
 
     # Giao diện kiểm thử tĩnh tại /ui (không chứa bí mật; người dùng tự nhập API key).
     enable_ui: bool = True

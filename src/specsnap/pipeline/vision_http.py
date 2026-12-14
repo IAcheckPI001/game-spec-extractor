@@ -1,12 +1,14 @@
-"""Meter each SDK send, including its internal retries. Imported with the Vision extra."""
+"""Meter each SDK send, including its internal retries (ADR-028, ADR-038).
+
+Shared by the Anthropic and OpenAI readers: each SDK gets an httpx client whose `send` records one
+`vision_calls` row per HTTP attempt. SDKs are imported lazily so either extra works alone.
+"""
 
 import logging
 from contextvars import ContextVar
 from dataclasses import dataclass
 from time import monotonic
 from typing import Any
-
-from anthropic import DefaultHttpxClient
 
 from specsnap.db.usage import VisionUsage
 
@@ -28,18 +30,41 @@ def _tokens(value: object) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
 
-class MeteredHttpClient(DefaultHttpxClient):
+def usage_tokens(usage: object) -> tuple[int | None, int | None]:
+    """Input/output tokens from a provider envelope.
+
+    Anthropic Messages and OpenAI Responses use `input_tokens`/`output_tokens`; OpenAI-compatible
+    Chat Completions endpoints use `prompt_tokens`/`completion_tokens`.
+    """
+    if not isinstance(usage, dict):
+        return None, None
+    n_in = _tokens(usage.get("input_tokens"))
+    n_out = _tokens(usage.get("output_tokens"))
+    if n_in is None and n_out is None:
+        n_in = _tokens(usage.get("prompt_tokens"))
+        n_out = _tokens(usage.get("completion_tokens"))
+    return n_in, n_out
+
+
+class MeteredSend:
+    """Mixin placed before an SDK's default HTTP client in the MRO.
+
+    No client base class on purpose: the SDKs may ship different HTTP packages (`httpx`,
+    `httpx2`) and each checks that its own client type is passed.
+    """
+
     def send(self, request: Any, **kwargs: Any) -> Any:
+        parent: Any = super()
         ctx = current_request.get()
         if ctx is None:
-            return super().send(request, **kwargs)
+            return parent.send(request, **kwargs)
         call_id = ctx.usage.start(ctx.operation, ctx.variant, ctx.model)
         started = monotonic()
         status = "transport_error"
         input_tokens = output_tokens = None
         try:
             try:
-                response = super().send(request, **kwargs)
+                response = parent.send(request, **kwargs)
             except Exception as exc:
                 status = type(exc).__name__[:24]
                 raise
@@ -50,10 +75,8 @@ class MeteredHttpClient(DefaultHttpxClient):
             except Exception:
                 # A malformed envelope must still reach the SDK with its original HTTP status.
                 body = None
-            usage = body.get("usage") if isinstance(body, dict) else None
-            if isinstance(usage, dict):
-                input_tokens = _tokens(usage.get("input_tokens"))
-                output_tokens = _tokens(usage.get("output_tokens"))
+            if isinstance(body, dict):
+                input_tokens, output_tokens = usage_tokens(body.get("usage"))
             return response
         finally:
             try:
@@ -68,3 +91,21 @@ class MeteredHttpClient(DefaultHttpxClient):
                 # The durable pending row keeps the total partial. Never resend a paid request
                 # because writing its local receipt failed.
                 log.exception("Failed to store Vision usage for %s", call_id)
+
+
+def anthropic_http_client() -> Any:
+    from anthropic import DefaultHttpxClient
+
+    class MeteredAnthropicClient(MeteredSend, DefaultHttpxClient):
+        pass
+
+    return MeteredAnthropicClient()
+
+
+def openai_http_client() -> Any:
+    from openai import DefaultHttpxClient
+
+    class MeteredOpenAIClient(MeteredSend, DefaultHttpxClient):
+        pass
+
+    return MeteredOpenAIClient()

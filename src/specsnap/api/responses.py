@@ -192,16 +192,17 @@ class Template(BaseModel):
     origin: str
     status: str
     window: int
+    required_correct: int
     confirmed_correct: int
     corrected: int
-    settings: dict[str, Any] = Field(examples=[{"k": 3, "n": 5}])
+    settings: dict[str, Any] = Field(examples=[{"k": 10, "n": 10}])
     created_at: datetime
 
 
 class Threshold(BaseModel):
     template_id: str = Field(examples=["tpl_demo"])
-    k: int = Field(examples=[3])
-    n: int = Field(examples=[5])
+    k: int = Field(examples=[10])
+    n: int = Field(examples=[10])
 
 
 class LearningSetting(BaseModel):

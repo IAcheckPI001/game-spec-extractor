@@ -1,6 +1,6 @@
 # SpecSnap API v1 · Hướng dẫn tích hợp cho backend
 
-Cập nhật lần cuối ngày 10/12/2026.
+Cập nhật lần cuối ngày 14/12/2026.
 
 Một ảnh tương ứng với một công việc xử lý (`job`). Backend gửi ảnh để nhận `id`, dùng `id` để lấy hai số máy đọc, rồi gửi xác nhận hoặc số người dùng đã sửa. Giá trị để ghi vào hệ thống nghiệp vụ sau khi duyệt là **`result.in` và `result.out`**.
 
@@ -94,7 +94,8 @@ Phản hồi **HTTP 200**, các trường chính sau khi worker xử lý xong:
 |---|---|
 | `status = queued` hoặc `processing` | Chờ khoảng 2 giây rồi gọi lại GET cùng ID. |
 | `status = completed`, `screen.confirmation_required = true` | Hiển thị ảnh cùng `fields.in.value` và `fields.out.value`. Nếu một giá trị là `null`, để ô trống cho người dùng nhập. Số 0 là giá trị hợp lệ. |
-| `decision = rejected` | Xem `reject_reasons` để hướng dẫn người dùng gửi ảnh khác. |
+| `decision = accepted`, `review.status = not_required` | Đọc `result.in` và `result.out` với `source = auto`. Vẫn cho phép người dùng sửa khi phát hiện sai. |
+| `decision = rejected` | Xem `reject_reasons`, ví dụ `too_blurry` hoặc `too_much_glare`. Yêu cầu ảnh mới. Gửi review cho ảnh bị loại trả 409 `invalid_state`. |
 | `status = failed` hoặc `canceled` | Dừng polling. Với job lỗi, đọc `error`. |
 | `review.status = done` | Đọc hai số đã chốt từ `result`. |
 
@@ -151,7 +152,7 @@ Phản hồi **HTTP 200**, ví dụ khi OCR chưa tìm được ô chứa số m
 
 **Ghi nhận hoàn tất khi `review.status = done`**. `decision` mô tả đánh giá của máy nên có thể vẫn là `needs_review`. `learning.outcome` mô tả việc học từ review. Ví dụ `reinforced` là củng cố template, `learned` là học quy tắc, và `learning_disabled` là tổ chức đang tắt học. Các trường hợp này đều có thể đã lưu thành công số người dùng xác nhận.
 
-Nếu mất kết nối sau khi gửi review, **GET lại job và đối chiếu `review.status` cùng `result`** trước khi gửi lại. Gửi lại cùng review có thể tăng bộ đếm thêm một lượt.
+Nếu mất kết nối sau khi gửi review, **GET lại job và đối chiếu `review.status` cùng `result`** trước khi gửi lại. Xác nhận lặp có thể tạo thêm bản ghi review. Mỗi SHA-256 chỉ góp tối đa một lượt đúng.
 
 ## Cấu hình học cho quản trị viên
 
@@ -160,11 +161,15 @@ Hai API dưới đây có trong bản phát hành bổ sung cấu hình learning
 | Thao tác | Request JSON | Phản hồi 200 mẫu |
 |---|---|---|
 | `PATCH /v1/admin/learning`, scope `admin` | `{"enabled":false}` hoặc `{"enabled":true}` | `{"org_id":"org_demo","enabled":false}` |
-| `PUT /v1/admin/templates/{id}/settings`, scope `templates:configure` | `{"k":3,"n":5}` | `{"template_id":"tpl_demo","k":3,"n":5}` |
+| `PUT /v1/admin/templates/{id}/settings`, scope `templates:configure` | `{"k":10,"n":10}` | `{"template_id":"tpl_demo","k":10,"n":10}` |
 
 Công tắc áp dụng theo tổ chức của API key, mặc định bật. Khi tắt, dịch vụ tiếp tục trích số bằng template hiện có và lưu kết quả người dùng duyệt. Bật lại sẽ học từ các review tiếp theo.
 
-Ngưỡng áp dụng cho một template dùng chung. Hai số nguyên thỏa `1 ≤ k ≤ n ≤ 50`, mặc định 5/5. Với 3/5, template đang `learning` cần đủ 5 lượt trong cửa sổ, trong đó ít nhất 3 lượt xác nhận đúng. Việc xét diễn ra ở lần củng cố tiếp theo. Đổi ngưỡng giữ lịch sử và trạng thái hiện tại. Trạng thái template `auto` hiện vẫn yêu cầu người duyệt kết quả ảnh mới.
+Ngưỡng dùng chung theo template, mặc định **10/10**. API chấp nhận hai số nguyên bằng nhau từ 10 đến 50. Đổi ngưỡng bắt đầu chuỗi mới. Đọc `confirmed_correct` và `required_correct` từ `GET /v1/admin/templates` để hiển thị tiến độ.
+
+Trong `learning`, OCR và Vision cùng chạy. Chỉ lần đầu OCR đúng cả hai số được người dùng xác nhận mới tăng chuỗi. SHA-256 đã có mẫu, kết quả Vision, xử lý lại và dự đoán của đợt cũ đều không được tính. Sửa số sẽ ngắt chuỗi.
+
+Trong `auto`, hệ thống chạy OCR. Ảnh không đạt trả `low_confidence`. Mặc định 5% ảnh đủ điều kiện được chọn làm `audit_sample`, có Vision và cần xác nhận. Khi người dùng sửa số của template `auto`, Vision chạy lại ở `relearning`. Sau 3 lần đúng liên tiếp trên 3 ảnh mới, template quay về `auto`.
 
 ## Xử lý lỗi
 

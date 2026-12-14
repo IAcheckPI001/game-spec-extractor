@@ -34,7 +34,9 @@ def test_extract_fields_lol_synthetic() -> None:
 
 
 def test_unknown_label_falls_back_to_stub() -> None:
-    out = run_pipeline(b"x", "unknown_label")
+    from tests.conftest import PNG
+
+    out = run_pipeline(PNG, "unknown_label")
     assert out.decision == "needs_review"
     assert out.confirmation_reason == "unknown_screen"
 

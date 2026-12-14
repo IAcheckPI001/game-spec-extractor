@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from functools import cached_property, partial
 from typing import Any
 
-from sqlalchemy import Engine, create_engine, update
+from sqlalchemy import Engine, create_engine, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -15,14 +15,20 @@ from sqlalchemy.pool import NullPool
 
 from specsnap.core.config import Settings
 from specsnap.db.base import utcnow
-from specsnap.db.models import ExtractionJob, ExtractionResult, Organization, UsageEvent
+from specsnap.db.models import (
+    ExtractionJob,
+    ExtractionResult,
+    Organization,
+    ScreenTemplate,
+    UsageEvent,
+)
 from specsnap.db.session import configure_sqlite
 from specsnap.db.usage import VisionUsage
-from specsnap.learning.service import TemplateStoreCache
+from specsnap.learning.service import TemplateStoreCache, current_prediction
 from specsnap.pipeline.deadline import Deadline, PipelineTimeout
 from specsnap.pipeline.run import run_pipeline
 from specsnap.pipeline.stub import PipelineOutput
-from specsnap.pipeline.vision import AnthropicVisionReader
+from specsnap.pipeline.vision import MeteredVisionReader, build_reader
 from specsnap.queue.base import JobQueue
 from specsnap.storage.base import ObjectStore
 from specsnap.webhooks import enqueue
@@ -51,7 +57,7 @@ class Worker:
         self._queue = queue
         self._store = store
         self._stop = asyncio.Event()
-        self._vision: AnthropicVisionReader | None = None
+        self._vision: MeteredVisionReader | None = None
         self._templates = TemplateStoreCache()
 
     @cached_property
@@ -62,16 +68,23 @@ class Worker:
         configure_sqlite(engine)
         return engine
 
-    def _vision_for(self, org_settings: dict[str, Any]) -> AnthropicVisionReader | None:
-        """Cổng gửi ảnh ra ngoài (ADR-013): công tắc tổng + API key + org không tắt."""
+    def _vision_for(self, org_settings: dict[str, Any]) -> MeteredVisionReader | None:
+        """Cổng gửi ảnh ra ngoài (ADR-013): công tắc tổng + key của nhà cung cấp đang chọn
+        (ADR-038) + org không tắt."""
         s = self.settings
-        if not s.allow_external_llm or not s.anthropic_api_key:
+        if not s.allow_external_llm or not s.vision_api_key:
             return None
         if org_settings.get("allow_external_llm", True) is False:
             return None
         if self._vision is None:
-            self._vision = AnthropicVisionReader(
-                s.anthropic_api_key, s.vision_model, timeout_s=s.vision_timeout_s
+            self._vision = build_reader(
+                s.vision_provider,
+                anthropic_api_key=s.anthropic_api_key,
+                anthropic_model=s.vision_model,
+                openai_api_key=s.openai_api_key,
+                openai_model=s.openai_vision_model,
+                openai_base_url=s.openai_base_url,
+                timeout_s=s.vision_timeout_s,
             )
         return self._vision
 
@@ -172,6 +185,7 @@ class Worker:
                         deadline=deadline,
                         shadow=self.settings.confidence_shadow,
                         template_info=templates.info,
+                        audit_rate=self.settings.audit_rate,
                     )
                 ),
                 timeout=self.settings.job_timeout_s,
@@ -212,6 +226,41 @@ class Worker:
             )
             if job is None:
                 return
+            # The UPDATE above holds the same SQLite writer lock as a review.
+            # A cached template can have changed while the OCR thread was busy.
+            source = out.profile_source or ""
+            tpl = None
+            if source.startswith("learned:"):
+                _, tid, ver = source.split(":")
+                tpl = await session.get(ScreenTemplate, tid)
+                job.template_version = int(ver)
+            elif source.startswith("seed:"):
+                tpl = await session.scalar(
+                    select(ScreenTemplate).filter_by(origin="seed", name=source.split(":", 1)[1])
+                )
+            if tpl is not None:
+                job.template_id = tpl.id
+            if out.decision == "accepted" and not (
+                tpl
+                and tpl.status == "auto"
+                and out.ocr_prediction
+                and tpl.ocr_rule_hash == out.ocr_prediction["rule"]
+                and await current_prediction(session, tpl, out.ocr_prediction)
+            ):
+                out.decision = "needs_review"
+                out.confirmation_required = True
+                out.confirmation_reason = "low_confidence"
+                out.final = None
+                for field in out.fields.values():
+                    field["status"] = "needs_review"
+                    field["reasons"].append("stale_prediction")
+                out.checks.append(
+                    {
+                        "check": "template_current",
+                        "passed": False,
+                        "detail": "Template đã đổi trong lúc xử lý",
+                    }
+                )
             job.status = "completed"
             job.decision = out.decision
             job.confirmation_required = out.confirmation_required
@@ -232,13 +281,11 @@ class Worker:
                     final=out.final,
                     text_lines=out.text_lines,
                     profile_source=out.profile_source,
+                    ocr_prediction=out.ocr_prediction,
                     vision=out.vision,
                     shadow=out.shadow,
                 )
             )
-            if out.profile_source and out.profile_source.startswith("learned:"):
-                _, tid, ver = out.profile_source.split(":")
-                job.template_id, job.template_version = tid, int(ver)
             await session.execute(
                 update(UsageEvent)
                 .where(UsageEvent.job_id == job_id)

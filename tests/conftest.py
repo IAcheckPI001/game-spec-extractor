@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,19 @@ from specsnap.db.base import Base
 from specsnap.db.models import ApiKey, ExtractionJob, Organization
 from specsnap.db.session import create_engine, create_session_factory
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+def _textured_png() -> bytes:
+    """Ảnh giải mã được và qua quality gate (nhiễu = nhiều cạnh, không chói)."""
+    import cv2
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    ok, buf = cv2.imencode(".png", rng.integers(0, 200, (48, 64, 3), dtype=np.uint8))
+    assert ok
+    return bytes(buf.tobytes())
+
+
+PNG = _textured_png()
 
 ALL_SCOPES = ["extractions:write", "extractions:read", "reviews:write", "admin"]
 
@@ -116,11 +129,9 @@ class Env:
                     )
                 )
                 await s.flush()
-            s.add(
-                ExtractionJob(
-                    id=job_id, org_id=org_id, api_key_id=key_id, image_sha256="0" * 64, **kw
-                )
-            )
+            # Mỗi job một ảnh khác nhau (ADR-035: ảnh trùng SHA không được đếm khi củng cố).
+            kw.setdefault("image_sha256", hashlib.sha256(job_id.encode()).hexdigest())
+            s.add(ExtractionJob(id=job_id, org_id=org_id, api_key_id=key_id, **kw))
             await s.commit()
         return job_id
 

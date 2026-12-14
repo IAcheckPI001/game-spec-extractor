@@ -1,6 +1,6 @@
 # Nhãn (labels) — cấu hình, chiến lược định vị, quy trình thêm nhãn
 
-> Cập nhật lần cuối: 2026-12-07 · Trạng thái: **Thiết kế**
+> Cập nhật lần cuối: 2026-12-14 · Profile LoL và Keno v2 theo ADR-037.
 > Profile nằm tại `src/specsnap/labels/<label>.yaml`. Liên quan: [PIPELINE.md](PIPELINE.md)
 >
 > **Từ [ADR-010](DECISIONS.md):** client chỉ gửi ảnh, không cần nhãn. Profile YAML (`keno`, `lol`) trở thành **template khởi tạo (seed)**; các loại màn hình khác do hệ thống **tự học** từ xác nhận/sửa số của người dùng và lưu ở DB (`screen_templates`). Mục 4 dưới đây là quy trình onboard **thủ công** (tùy chọn, dùng cho seed hoặc khi cần chốt quy tắc với khách); luồng mặc định cho loại màn hình mới là học tự động (mục 5).
@@ -9,7 +9,7 @@
 
 | Nhãn | Màn hình | IN | OUT | Locator | Trạng thái | Ghi chú |
 |---|---|---|---|---|---|---|
-| `keno` | TERMINAL AUDIT (nhiều màu, font pixel) | `CASH IN`, cột MASTER | `CASHOUT`, cột MASTER | `table_cell` | `draft` | Làm tròn chưa chốt ([Q-001](OPEN_QUESTIONS.md)) |
+| `keno` | TERMINAL AUDIT (nhiều màu, font pixel) | `CASH IN`, cột MASTER | `CASHOUT`, cột MASTER | `pixel_column` | `draft` | Làm tròn chưa chốt ([Q-001](OPEN_QUESTIONS.md)) |
 | `lol` | MISC CREDIT METER (nền xanh) | `TOTAL BILLS IN $` | `TOTAL HANDPAYS` (cent, truncate) | `row_anchor` | `draft` | |
 | *(bảng đỏ)* | Bảng thống kê nền đỏ (`Total Profit`, `Insert Coin`, `Refund Credits`...) | `Insert Coin` *(đề xuất, chưa xác nhận)* | `Refund Credits` *(đề xuất)* | `row_anchor` | chưa tạo | Học tự động; chờ xác nhận ([Q-002](OPEN_QUESTIONS.md)) |
 | *(bảng Meters)* | Bảng xanh "Meters" + "Events / History" | `Total In` *(đề xuất)* | `Total Out` *(đề xuất)* | `row_anchor` | chưa tạo | Làm tròn chưa rõ |
@@ -40,7 +40,8 @@ display_name: <string>
 description: <string, mô tả màn hình để người onboard hiểu>
 
 screen:
-  title_anchor: [<string>, ...]     # bắt buộc: chữ cố định nhận diện màn hình; cứu ca matcher sát ngưỡng (ADR-027)
+  title_anchor: [<string>, ...]     # bắt buộc: chữ cố định nhận diện màn hình; cứu ca matcher sát ngưỡng (ADR-027); cũng so với tiêu đề Vision đọc ở màn hình lạ (ADR-040)
+  supporting_text: [<string>, ...] # tùy chọn cho pixel_column, cần đủ các cụm và tiêu đề cột khi mất tiêu đề màn hình; so gần đúng, chấp nhận nhầm 1/I, 0/O... (ADR-040)
   dominant_color: <tên màu | null>  # tùy chọn: "blue", "red", ...
   aspect_ratio: <float | null>      # tùy chọn: rộng/cao màn hình
 
@@ -56,15 +57,17 @@ thresholds:
 
 | Khóa | Bắt buộc | Mô tả |
 |---|---|---|
-| `locator` | ✔ | `row_anchor` \| `next_to_label` \| `table_cell` \| `line_order` \| `region` \| `positional` (xem mục 3) |
+| `locator` | ✔ | `row_anchor` \| `next_to_label` \| `pixel_column` \| `table_cell` \| `line_order` \| `region` \| `positional` (xem mục 3) |
 | `label` | với `next_to_label` | Tên dòng đầy đủ đã học cho trường này. Bỏ khoảng trắng và khác biệt hoa/thường khi đối chiếu. |
 | `position` | với `positional` | `{after: [kind...], skip: [kind...], index: n}` trên danh sách ô số theo thứ tự đọc; `kind` ∈ `P` (%), `Z` (tiền = 0), `M` (tiền), `N` (số/`N/A`). `after` = dãy kiểu liên tiếp làm mốc; `skip` = kiểu bị bỏ qua sau mốc; `index` tính từ 0. Template tự học dùng dạng `{kind: K, rank: r}` = ô kiểu K thứ r, kèm chữ ký nới: đoạn Z/P chịu ±1 ô, hai đầu được thêm/bớt ô Z/P, đoạn M/N giữ đúng số lượng ([ADR-026](DECISIONS.md)). `structure_signature` (**bắt buộc**, ADR-012) = regex khớp toàn bộ chuỗi kiểu của mọi ô số, VD `"N{8}"`; sai → `structure_mismatch` (cần duyệt). Ô Z gồm cả `$0.00` bị OCR đọc lệch: `S0.00`, `$O.00`, rác không-ASCII phía trước, đọc ngược `00'05` ([ADR-025](DECISIONS.md)) |
 | `column` | | Với `positional`: `main` → chỉ đếm cột số chính, tức nhóm ô chồng nhau theo chiều ngang đông nhất. Bỏ số lẻ ngoài cột như số huy hiệu ở mép. Template tự học ưu tiên dùng ([ADR-025](DECISIONS.md)) |
 | `pair` | | Ô cặp ([ADR-025](DECISIONS.md), [ADR-029](DECISIONS.md)): vị trí thứ hai hiển thị cùng một đại lượng. Dùng cùng khóa locator, có thể có `unit` riêng (VD ô cent cạnh ô đô), không có `rounding`. Khi trích, hai ô phải khớp (bên còn phần lẻ cắt/làm tròn ra bên kia cũng tính là khớp); lệch thì gắn `pair_disagree`; một ô không ra số thì dùng ô kia kèm `pair_missing`. Bộ học tự điền khi số khớp đúng hai ô, trừ khi cả hai nhãn đều gọi tên trường hoặc một nhãn gọi tên trường kia |
 | `rounding` | ✔ | Thêm giá trị `unknown` cho template tự học (xem dưới) |
-| `row_anchor` | với `row_anchor`, `table_cell` | Danh sách chữ nhãn dòng chấp nhận (biến thể chính tả) |
+| `row_anchor` | với `row_anchor`, `table_cell`, `pixel_column` | Danh sách chữ nhãn dòng chấp nhận (biến thể chính tả) |
+| `fallback_suffix`, `preceding_anchor` | tùy chọn cùng nhau | `row_anchor` chỉ thử khi không có ứng viên chuẩn. LoL v2 yêu cầu đuôi `BILLS IN` ngay dưới `TOTAL DROP BOX`, đúng một ô số ở cuối dòng và nhãn đầy đủ khớp ít nhất 0,75. Gắn `weak_row_anchor`. |
 | `exclude_rows` | | Nhãn dòng dễ nhầm, phải loại trừ. Dòng bị loại khi khớp cụm loại trừ tốt hơn khớp neo, **hoặc** cùng vượt ngưỡng 0.85 nhưng toàn bộ nhãn dòng giống cụm loại trừ hơn giống neo (VD neo `TOTAL IN`, loại trừ `TOTAL IN COIN` — [ADR-017](DECISIONS.md)). Template tự học tự điền từ các dòng đối thủ |
-| `column_header` | với `table_cell` | Tiêu đề cột, VD `MASTER` |
+| `column_header` | với `table_cell`, `pixel_column` | Tiêu đề cột, VD `MASTER` |
+| `column_rows`, `row_index` | với `pixel_column` | Số hàng cố định và chỉ số từ 0. Hai trường phải cùng cột và số hàng, ở hai chỉ số khác nhau. Keno v2 dùng 6 hàng, IN ở 0 và OUT ở 1. |
 | `line_index` / `expected_lines` | với `line_order` | Dòng thứ mấy (1-based) / tổng số dòng kỳ vọng |
 | `region` | với `region` | `[x, y, w, h]` tỉ lệ 0..1 trên màn hình đã nắn |
 | `parser` | ✔ | `integer` \| `decimal` \| `money` \| `integer_or_na` |
@@ -82,7 +85,8 @@ Profile được validate bằng JSON Schema (`src/specsnap/labels/schema.json`,
 |---|---|---|---|
 | `row_anchor` | Danh sách "Tên: giá trị", một cột giá trị | Tìm dòng text khớp `row_anchor` → lấy text box bên phải cùng hàng | LoL |
 | `next_to_label` | Nhiều cặp nhãn–số trên cùng hàng | Tìm một nhãn duy nhất. Đọc số cùng ô sau nhãn hoặc ô số ngay kế bên phải. Gặp nhãn khác hoặc thiếu số thì dừng. | Các template cùng chọn tên dòng, kể cả trên Bill |
-| `table_cell` | Bảng nhiều cột có tiêu đề | Như `row_anchor` + lấy ô có tâm x nằm trong cột của `column_header` | Keno (cột MASTER) |
+| `pixel_column` | Bảng chữ điểm ảnh có vạch xanh và chữ sáng ngả vàng | Tìm tiêu đề cột duy nhất, đo dải chữ giữa hai vạch, OCR từng ô theo nhiều biến thể. Thiếu tiêu đề chính xác hoặc nhãn dòng đối chiếu thì gắn `column_position` ([ADR-037](DECISIONS.md)). | Keno (cột MASTER) |
+| `table_cell` | Bảng nhiều cột có tiêu đề | Như `row_anchor` + lấy ô có tâm x nằm trong cột của `column_header` | Thiết kế tổng quát, chưa cài |
 | `line_order` | Màn hình chỉ có số, không có chữ nhãn | Tách dòng trong vùng bảng → lấy dòng thứ `line_index`; bắt buộc đúng `expected_lines` | Bảng đỏ chỉ số (nếu khách cần) |
 | `region` | Bố cục cố định tuyệt đối, không có anchor | Cắt vùng tỉ lệ trên màn hình đã nắn | Dự phòng |
 | `positional` | Cột số không thấy chữ nhãn (bị che/cắt), nhưng cấu trúc ổn định | Đọc các ô theo thứ tự, lọc theo **chữ ký cấu trúc** (chuỗi kiểu ô `$`/`%`/chữ), lấy ô theo chỉ số tương đối so với mốc cấu trúc; bắt buộc chữ ký cấu trúc khớp, nếu không → `needs_review` | Slot audit overlay |

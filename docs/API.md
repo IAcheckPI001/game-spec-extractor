@@ -1,6 +1,6 @@
 # Đặc tả API — v1
 
-> Cập nhật lần cuối: 2026-12-10 · Đã đối chiếu Responses của Swagger với API v1. Hướng dẫn khách hàng: [Gửi ảnh, lấy kết quả và xác nhận IN/OUT](TICH_HOP_API.md). Bản hiện tại có API extraction, labels, quản lý key, cấu hình học và giao diện kiểm thử. Trạng thái pipeline ở [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04).
+> Cập nhật lần cuối: 2026-12-14 · ADR-037 · Đã đối chiếu Responses của Swagger với API v1. Hướng dẫn khách hàng: [Gửi ảnh, lấy kết quả và xác nhận IN/OUT](TICH_HOP_API.md). Bản hiện tại có API extraction, labels, quản lý key, cấu hình học và giao diện kiểm thử. Trạng thái pipeline ở [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04).
 > Mọi thay đổi endpoint/schema/mã lỗi phải sửa file này **trong cùng commit** với code.
 > Từ [ADR-010](DECISIONS.md): client chỉ cần gửi **ảnh**; hệ thống tự nhận dạng loại màn hình và học từ xác nhận của người dùng (mục 5.5).
 
@@ -120,7 +120,7 @@ Chỉ khi `status = queued`. Trả `Extraction` với `status: "canceled"`.
 
 ### 5.5. `POST /v1/extractions/{id}/review` — xác nhận hoặc sửa giá trị
 
-Scope: `reviews:write`. Dùng khi `confirmation_required = true` hoặc để sửa sai bất kỳ job nào (kể cả `accepted`). Đây là kênh để hệ thống **học** ([ADR-010](DECISIONS.md)).
+Scope `reviews:write`. Xác nhận hoặc sửa job `completed`, kể cả khi đã `accepted`. Nếu `decision = rejected`, server trả HTTP 409 `invalid_state`. Hãy gửi ảnh mới.
 
 Xác nhận kết quả hệ thống trả là đúng:
 ```json
@@ -144,7 +144,7 @@ Response: `Extraction` đã cập nhật (`result.source = "human"`, `review.sta
 
 | `learning.outcome` | Nghĩa |
 |---|---|
-| `reinforced` | Xác nhận đúng, mẫu được củng cố (tính vào `n` lần) |
+| `reinforced` | Chỉ cộng lượt khi đúng cả hai số do quy tắc OCR trích trước review. `reason = duplicate_image` khi SHA-256 đã có trong mẫu, kể cả mẫu không định vị được hoặc của template khác. `not_ocr_prediction` khi thiếu bằng chứng độc lập, kể cả đề xuất Vision. Cả hai trường hợp đều không cộng lượt. |
 | `learning_disabled` | Review đã lưu kết quả cuối của người dùng. Tổ chức tạm dừng học nên lượt này được bỏ qua ở bộ học OCR, Vision, bộ đếm và lịch sử đối chiếu. |
 | `learned` | Số sửa được định vị trên ảnh, hệ thống đã tạo/cập nhật template. `reason` cho biết trường hợp đặc biệt ([ADR-018](DECISIONS.md)): `forked_from_seed:<nhãn>` (job dùng seed: tách template học riêng, seed không đổi), `split_after_conflict:<template_id>` (rule mới mâu thuẫn mẫu cũ của template đã dùng: học template riêng, template cũ giữ nguyên + mẫu `conflict`), `merged_into_similar` (thêm phiên bản cho template học gần giống thay vì tạo mới), `rounding:<trường>=<cách>` (sửa chỉ khác cách làm tròn, VD `11921.95 → 11921`: template học thêm phiên bản, seed ghi lớp đè `settings.overrides`; không tạo template — [ADR-020](DECISIONS.md)) |
 | `linked` | Một template **sẵn có** trích đúng từng số người dùng gửi (màn hình đã biết nhưng không được nhận ra): mẫu được gắn vào template đó (cộng dấu vân tay), job xử lý lại theo template đó; không tạo template mới ([ADR-018](DECISIONS.md)) |
@@ -153,7 +153,7 @@ Response: `Extraction` đã cập nhật (`result.source = "human"`, `review.sta
 | `unlocalized` | Thiếu dòng OCR, thiếu ít nhất một số khớp đáp án hoặc chưa sinh được quy tắc định vị. Review lưu đáp án của ảnh. Nếu có dữ liệu Vision theo dòng và template đích, bộ nhớ Vision vẫn có thể học riêng. |
 | `conflict` | *(Không còn sinh ra từ ADR-018 — nay là `learned` + `split_after_conflict`; review cũ có thể mang giá trị này)* |
 | `ambiguous` | Nhiều ô hoặc đơn vị còn khớp đáp án, hoặc hai trường cùng trỏ một ô. Review đã hoàn tất. Bộ học chờ ảnh đã duyệt giúp phân biệt. |
-| `recorded` | *(Không còn sinh ra từ ADR-018 — nay là `learned` + `forked_from_seed`; review cũ có thể mang giá trị này)* |
+| `recorded` | `reason = stale_prediction` khi phiên bản, quy tắc hoặc đợt học đã đổi. Review vẫn chốt số của ảnh này. Không dùng dự đoán cũ để học hay tăng bộ đếm. |
 
 `learning` có `template_id`, `template_status`, `template_version` và `reason` khi áp dụng. Với `unlocalized`, lý do là `no_text_lines`, `value_not_read_by_ocr` hoặc `cannot_derive_rule`. Với `ambiguous`, lý do là `awaiting_distinguishing_example`. Khi ảnh đã duyệt trước đó giúp học được quy tắc, `learning.evidence = "prior_reviews"`. Khi có lần đọc mọi dòng và template đích, `learning.vision` có thể là `learned`, `narrowed`, `reset`, `partial` hoặc `unreadable`. [ADR-019](DECISIONS.md)
 
@@ -170,7 +170,14 @@ Một số giá trị khác của `learning.vision` ([ADR-030](DECISIONS.md)):
 
 > Sau `learned` hoặc `linked`, hệ thống có thể áp quy tắc mới lên `text_lines` của chính job. Khi cả hai số tái tạo đúng đáp án, `revision` tăng một, `fields` và check `reprocessed` ghi nhận lần xử lý lại, `learning.reprocessed = true`. Review vẫn hoàn tất với `screen.confirmation_required = false`. [ADR-022](DECISIONS.md)
 >
-> **Trạng thái cài đặt (v1)**: đã có định vị ngược, suy ra rule, kiểm tra hồi quy, đếm `learning → auto` và chỉnh ngưỡng k/n. Chấm tin cậy chạy bóng theo [ADR-019](DECISIONS.md). Lấy mẫu kiểm tra, duyệt thật và endpoint danh sách samples còn nằm trong lộ trình.
+> **Trạng thái cài đặt (v1)**: đã có định vị ngược, suy ra rule, kiểm tra hồi quy, đếm `learning → auto` và chỉnh ngưỡng k/n. Chấm tin cậy chạy bóng theo [ADR-019](DECISIONS.md). Endpoint danh sách samples còn nằm trong lộ trình.
+>
+> **Vòng đời template OCR theo [ADR-036](DECISIONS.md)**
+> - Ở `learning` và `relearning`, mỗi ảnh có OCR và Vision, trả `needs_review` và `screen.confirmation_reason = learning`. Sau khi người dùng xác nhận đúng cả IN và OUT trên **10 SHA khác nhau liên tiếp** theo thứ tự review, template mặc định lên `auto`. Giá trị do Vision gợi ý, gắn sang template khác hay xử lý lại sau review không góp lượt.
+> - Ở `auto`, chỉ dùng OCR. Nếu khớp trực tiếp và hai ô đủ tin cậy thì `decision = accepted`, `fields.*.status = accepted`, `result.source = auto`, `review.status = not_required`. Mẫu kiểm tra lấy từ nhóm đạt, mặc định 5% theo `SPECSNAP_AUDIT_RATE`, có thêm Vision và yêu cầu xác nhận với `audit_sample`. Cờ shadow không bật Vision cho ảnh `auto` khác.
+> - Ảnh không đạt cổng trả `needs_review` với `low_confidence`. Xem `fields.*.reasons`, ví dụ `rounding_unknown`, `mixed_row`, `low_ocr_confidence`, `label_mismatch`, `missing_decimal_separator`, `screen_tilted` hoặc `stale_prediction` khi template thay đổi giữa lúc xử lý.
+> - Sửa số sai ngắt chuỗi kể cả khi không tìm thấy số mới. Template `auto` chuyển sang `relearning`, cần **3/3** lần OCR mới đúng liên tiếp. Sửa tiếp trong đợt này đặt lại 0/3.
+> - Job dùng đề xuất Vision (màn hình lạ hoặc Keno thiếu ô khi học) giữ `confirmation_reason = unscored` hoặc `unknown_screen`. Keno có đủ hai ô OCR đi theo cổng template như các nhãn OCR khác.
 
 
 ### 5.6. `GET /v1/extractions/{id}/artifacts/{name}`
@@ -200,14 +207,14 @@ Danh sách nhãn đang `active` (key test thấy cả `draft`). Với [ADR-010](
 | `POST /v1/admin/api-keys` | Tạo key: `{name, env, scopes, rate_limit_rpm}` → trả `key` **một lần** |
 | `GET /v1/admin/api-keys` | Liệt kê (chỉ `prefix`) |
 | `DELETE /v1/admin/api-keys/{id}` | Thu hồi |
-| `GET /v1/admin/templates` | Liệt kê template màn hình: `status` (`learning`/`auto`/`relearning`), `confirmed_correct`/`window`, tỉ lệ sửa, `rounding` đang suy ra |
+| `GET /v1/admin/templates` | Đọc tiến độ bằng `confirmed_correct / required_correct`, kể cả 0/3 và 3/3. `window` là số kết quả gần nhất đang xét, `corrected` là số lần sửa trong đó. |
 | `GET /v1/admin/templates/{id}/samples` | Mẫu đã xác nhận của template (kèm `unlocalized`, `conflict`) |
-| `PUT /v1/admin/templates/{id}/settings` | Scope `templates:configure`. Gửi đủ hai số nguyên `{"k":3,"n":5}`, trả 200 `{"template_id":"tpl_demo","k":3,"n":5}`. |
+| `PUT /v1/admin/templates/{id}/settings` | Scope `templates:configure`. Gửi đủ hai số nguyên `{"k":10,"n":10}`, trả 200 `{"template_id":"tpl_demo","k":10,"n":10}`. |
 | `PATCH /v1/admin/learning` | Scope `admin`. Gửi `{"enabled":false}` hoặc `{"enabled":true}`, trả 200 `{"org_id":"org_demo","enabled":false}` tương ứng. Tổ chức lấy từ key. |
 | `PUT /v1/admin/labels/{label}` | Tải profile mới (YAML/JSON) → tạo version mới ở `draft` |
 | `POST /v1/admin/labels/{label}/versions/{v}/activate` | Kích hoạt version |
 
-Hai API cấu hình chỉ nhận đúng các trường và kiểu JSON ở §5.8. Ràng buộc `1 ≤ k ≤ n ≤ 50`. Một thay đổi ngưỡng chỉ xét lên `auto` từ lần củng cố hợp lệ kế tiếp, dùng lịch sử sẵn có. Một tổ chức mới mặc định bật học. Tắt học vẫn lưu review và giữ template phục vụ ảnh tiếp theo. Bật lại áp dụng cho review tiếp theo. Thay đổi hiệu lực khi ghi thành công. Cả hai API trả 400 khi sai payload, 401 khi key không hợp lệ, 403 khi thiếu quyền. ID template không tồn tại trả 404. Các scope quản trị dùng `admin` trừ API ngưỡng dùng `templates:configure`. API tạo key qua HTTP trả 403 nếu yêu cầu cấp scope đặc biệt này. Ví dụ lệnh CLI cho người vận hành:
+Hai API cấu hình chỉ nhận đúng các trường và kiểu JSON ở §5.8. Ngưỡng phải thỏa `10 ≤ k = n ≤ 50`. Thay đổi ngưỡng làm trống chuỗi và đưa template đang hoạt động về `learning`. Gửi lại cùng ngưỡng giữ nguyên trạng thái. Một tổ chức mới mặc định bật học. Tắt học vẫn lưu review và giữ template phục vụ ảnh tiếp theo. Bật lại áp dụng cho review tiếp theo. Thay đổi hiệu lực khi ghi thành công. Cả hai API trả 400 khi sai payload, 401 khi key không hợp lệ, 403 khi thiếu quyền. ID template không tồn tại trả 404. Các scope quản trị dùng `admin` trừ API ngưỡng dùng `templates:configure`. API tạo key qua HTTP trả 403 nếu yêu cầu cấp scope đặc biệt này. Ví dụ lệnh CLI cho người vận hành:
 
 ```bash
 python -m specsnap.cli create-key --name template-operator --env live --scopes admin,templates:configure
@@ -222,15 +229,15 @@ python -m specsnap.cli create-key --name template-operator --env live --scopes a
   "object": "extraction",
   "status": "completed",                 // queued | processing | completed | failed | canceled
   "decision": "accepted",                // accepted | needs_review | rejected | null
-  "label": "keno",                       // gợi ý của client, hoặc tên template seed pipeline đã chọn (nhãn hiệu lực); null nếu loại màn hình do hệ thống tự học/lạ
+  "label": "meters",                     // gợi ý của client hoặc nhãn seed đã chọn
   "revision": 1,                         // tăng khi xử lý lại sau khi học (mục 5.5)
   "screen": {
-    "template_id": "tpl_01JF...",        // null nếu màn hình lạ
-    "template_version": 3,
-    "template_status": "learning",       // learning | auto | relearning | null
-    "match_score": 0.93,                 // 0..1, độ khớp loại màn hình
-    "confirmation_required": true,       // true → client nên hiện nút xác nhận/sửa
-    "confirmation_reason": "learning"    // learning | audit_sample | low_confidence | unknown_screen
+    "template_id": "tpl_01JF...",        // có thể null nếu chưa có bản ghi template
+    "template_version": null,            // phiên bản với template tự học
+    "template_status": "auto",           // learning | auto | relearning | null
+    "match_score": null,                 // độ khớp nếu có
+    "confirmation_required": false,      // true khi cần xác nhận
+    "confirmation_reason": null          // learning | audit_sample | low_confidence | unknown_screen | unscored | null
   },
   "machine_id": "M-008",                 // echo từ request, null nếu không gửi
   "metadata": {},
@@ -245,7 +252,7 @@ python -m specsnap.cli create-key --name template-operator --env live --scopes a
   },
   "quality": { "blur": 152.4, "glare": 0.12 }, // {} khi chưa đo chất lượng ảnh
   "checks": [ { "...Check" } ],
-  "usage": { "used_llm": true, "input_tokens": 300, "output_tokens": 30, "duration_ms": 7021, "usage_status": "complete" },
+  "usage": { "used_llm": false, "input_tokens": 0, "output_tokens": 0, "duration_ms": 1820, "usage_status": "complete" },
   "reject_reasons": [],                  // xem bảng mục 8
   "review": { "status": "not_required", "values": null, "reviewer": null, "reviewed_at": null },
   "error": null,                         // { "code", "message" } khi failed; code: job_timeout | image_missing | <tên exception>; cũng có khi job đang queued chờ thử lại
@@ -276,7 +283,7 @@ python -m specsnap.cli create-key --name template-operator --env live --scopes a
 
 > **Lệch giữa tài liệu và code (v1, đã ghi nhận)**: pipeline chưa cắt/nắn màn hình, nên `bbox` hiện là `[x0, y0, x1, y1]` **pixel trên ảnh gốc** (toạ độ hộp OCR), không phải `[x, y, w, h]` tỉ lệ. `bbox = null` khi giá trị không đến từ locator OCR: bản giả, màn hình lạ qua Vision LLM (`reasons` chứa `vision_proposed`), hoặc trường `unreadable`. Client phải chấp nhận cả hai trường hợp: nếu mọi phần tử `≤ 1` coi là `[x, y, w, h]` tỉ lệ (hợp đồng đích), ngược lại coi là `[x0, y0, x1, y1]` pixel và chia cho kích thước ảnh gốc. UI `/ui` làm đúng như vậy. Khi pipeline cắt màn hình, `bbox` sẽ chuyển sang hợp đồng đích và mục này được bỏ.
 
-Màn hình lạ (`screen.template_id = null`): `fields.*.status = "needs_review"` và `reasons` chứa `unknown_screen`; giá trị chỉ là **đề xuất ứng viên** (heuristic từ khóa, có thể kèm Vision LLM nếu org cho phép) — luôn cần người dùng xác nhận.
+Dùng `screen.confirmation_required` và `decision` để quyết định có cần gửi review. `screen.template_id` có thể là `null` ngay lần đầu chạy một seed chưa có bản ghi trong DB. Màn hình lạ cần xác nhận mọi đề xuất.
 
 ### Check
 ```json
@@ -318,15 +325,14 @@ Timeout, lỗi mạng, redirect và mã ngoài 2xx dẫn đến thử lại sau 
 
 ### `reject_reasons` (job `completed` + `rejected`) — hướng dẫn người chụp lại
 
+Pipeline v1 trả `result = null`, `review.status = not_required`, `screen.confirmation_required = false`, `confirmation_reason = null`. Check `quality` liệt kê các lý do. Hai trường rỗng và có `status = needs_review`.
+
 | Mã | Gợi ý hiển thị cho người dùng cuối |
 |---|---|
-| `screen_not_found` | Không thấy màn hình máy — chụp chính diện, đủ khung màn hình |
-| `label_mismatch` | Chỉ khi client gửi `label`: màn hình không khớp nhãn đã chọn — kiểm tra nhãn hoặc trang đang mở |
-| `too_blurry` | Ảnh bị nhòe — giữ máy chắc tay, lấy nét lại |
-| `glare` | Bị lóa/chói — đổi góc chụp, tránh đèn chiếu thẳng |
-| `too_small` | Chữ quá nhỏ — chụp gần hơn |
-| `field_not_found` | Không tìm thấy dòng IN/OUT — đảm bảo dòng không bị che/cắt; nên chụp cả cột chữ nhãn bên trái |
-| `low_resolution` | Độ phân giải thấp |
+| `unreadable_image` | Không giải mã được ảnh. Gửi lại ảnh khác. |
+| `too_blurry` | Độ nét `blur < 5`. Giữ máy chắc tay và lấy nét lại. |
+| `too_much_glare` | Tỉ lệ vùng chói `glare > 0.6`. Đổi góc chụp để tránh đèn chiếu thẳng. |
+| `low_resolution` | Một chiều ảnh sau thu nhỏ còn dưới 2 pixel. Gửi lại ảnh đủ kích thước. |
 
 ## 9. Giao diện kiểm thử `/ui`
 
@@ -362,12 +368,14 @@ Trang tĩnh nội bộ (`src/specsnap/ui/index.html`, bật/tắt bằng `SPECSN
 | `Extraction.label` = nhãn hiệu lực | Khớp mô tả trong schema (gợi ý client **hoặc** template seed) |
 | `learning.evidence = "prior_reviews"` (ADR-022) | Hệ thống học được từ các ảnh độc lập đã duyệt. `cells` và `learning.candidates` của ADR-017 tương thích với client cũ. |
 | `POST /review`: `learning.outcome = linked`; `reason` khi `learned`; bỏ `recorded`/`conflict` (ADR-018) | Gắn mẫu vào template sẵn có thay vì học template trùng; tách template khi seed sai / khớp nhầm |
-| `checks[confidence_shadow]`; `learning.vision` (ADR-019, khi `SPECSNAP_CONFIDENCE_SHADOW=true`) | Chấm tin cậy chạy bóng: ghi "lẽ ra tự duyệt", decision không đổi |
+| `checks[confidence_shadow]` và `learning.vision` | Đối chiếu Vision khi học và khi lấy mẫu. Cờ chạy bóng không gọi Vision cho ảnh `auto` ngoài mẫu. |
 | `checks[shared_labels]`, `fields.*.reasons` chứa `shared_labels` | Matcher mơ hồ nhưng các template cùng chọn cặp nhãn đã học. Hai giá trị đến từ ô OCR trên ảnh hiện tại và vẫn cần xác nhận. |
 | `checks[vision_position_memory]`, `fields.*.reasons` chứa `vision_position_memory` (ADR-031) | Màn chỉ đọc bằng Vision (vd keno): Vision không trả được số cho trường này nên số được lấy theo vị trí trong cột đã học từ review (vd số thứ 1 của cột MASTER), quy đổi theo cách đã học, `bbox = null`. Chỉ điền trường còn trống, không thay số Vision đã đọc. Luôn cần xác nhận. |
 | `checks[vision_row_memory]`, `fields.*.reasons` chứa `vision_row_memory` hoặc `vision_memory_conflict` (ADR-024) | Ảnh lạ: các dòng Vision đọc được dò trong bộ nhớ dòng của mọi template. Các template cùng cho một giá trị → đề xuất dùng đơn vị/làm tròn đã học, `unit`/`rounding` theo cách quy đổi đó, `bbox = null`. Lệch nhau → giữ đề xuất Vision tổng quát kèm `vision_memory_conflict`. Luôn cần xác nhận. |
 | `fields.*.reasons` chứa `pair_disagree` hoặc `pair_missing` (ADR-025, ADR-029) | Template học cặp ô cho màn hình in cùng một đại lượng ở hai ô (lặp không nhãn, hoặc hai dòng có nhãn / khác đơn vị). Hai ô lệch nhau → giữ ô chính, gắn `pair_disagree`. Một ô không ra số → dùng ô còn lại, gắn `pair_missing`. |
-| `checks[title_anchor]`, `fields.*.reasons` chứa `title_anchor` (ADR-027) | Matcher không chắc loại màn hình, nhưng OCR đọc được tiêu đề của seed đứng đầu nên dùng seed đó. Kết quả vẫn cần xác nhận. |
+| `checks[title_anchor]`, `fields.*.reasons` chứa `title_anchor` (ADR-037) | Matcher chưa phân định được. Tiêu đề hoặc tổ hợp dấu hiệu trong profile giúp nhận dạng màn hình. Luôn cần xác nhận. |
+| `fields.*.reasons` chứa `weak_row_anchor` | Nhãn dòng bị hỏng đầu. OCR đã tìm lại ô nhờ hậu tố và dòng phía trên. Luôn cần xác nhận. |
+| `checks[pixel_column]`, `fields.*.reasons` có thể chứa `column_position` | Check đạt khi đọc được cả hai ô cột bằng OCR. `column_position` cho biết ô dựa vào vị trí, chưa xác minh đủ tiêu đề và nhãn dòng. Cờ này chặn tự duyệt. |
 | `checks[rivals_agree]`, `fields.*.reasons` chứa `rivals_agree` (ADR-025) | Matcher mơ hồ nhưng mọi template đối thủ trích sạch, cùng IN/OUT. Kết quả dùng template đứng đầu và vẫn cần xác nhận. |
 
 **Điều kiện để thấy luồng thật**: không có `label`, pipeline chỉ chạy thật khi `SPECSNAP_MATCH_SELECT=true` (ADR-015); thiếu cờ này mọi ảnh rơi về pipeline giả (ô IN/OUT trống, người dùng tự nhập). Ảnh lạ chỉ qua Vision LLM khi `SPECSNAP_ALLOW_EXTERNAL_LLM=true` và có `anthropic_api_key` (ADR-013): **ảnh rời khỏi máy chủ**, chỉ bật khi được phép (Q-005). Khuyến nghị tạo key riêng cho UI với `--rate 600`.

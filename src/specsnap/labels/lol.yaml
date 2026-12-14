@@ -1,6 +1,6 @@
 # Profile nhãn LoL — xem docs/LABELS.md
 label: lol
-version: 1
+version: 2
 status: draft
 display_name: "LoL — Misc Credit Meter"
 description: >
@@ -17,6 +17,8 @@ fields:
   in:
     locator: row_anchor
     row_anchor: ["TOTAL BILLS IN $", "TOTAL BILLS IN"]
+    fallback_suffix: "BILLS IN"
+    preceding_anchor: "TOTAL DROP BOX"
     exclude_rows: []
     parser: integer
     raw_format: '^\d{1,9}$'          # VD 2917
