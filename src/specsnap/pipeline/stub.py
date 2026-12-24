@@ -4,8 +4,19 @@ Thay bằng pipeline thật ở Giai đoạn 2 (docs/PIPELINE.md). Giữ nguyên
 để tầng API/worker/test không phải đổi khi thay.
 """
 
+from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from typing import Any
+
+
+@dataclass
+class PendingShadow:
+    """Lần đọc đối chiếu Vision còn chạy sau khi đã có kết quả (ADR-041)."""
+
+    rows: "Future[Any]"
+    # Gọi khi `rows` đã xong (hoặc đã chờ đủ lâu): trả (vision, shadow, check). Không chặn lâu.
+    score: Callable[[], tuple[dict[str, Any] | None, dict[str, Any], dict[str, Any]]]
 
 
 @dataclass
@@ -26,6 +37,7 @@ class PipelineOutput:
     # ADR-019 (chạy bóng): Vision đọc mọi dòng + kết quả chấm đồng thuận; không đổi `decision`.
     vision: dict[str, Any] | None = None
     shadow: dict[str, Any] | None = None
+    pending_shadow: PendingShadow | None = None
 
 
 def _empty_field() -> dict[str, Any]:

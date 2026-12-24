@@ -19,6 +19,7 @@ from specsnap.db.models import (
     ExtractionJob,
     ExtractionResult,
     Organization,
+    Review,
     ScreenTemplate,
     TemplateSample,
     TemplateVersion,
@@ -676,6 +677,47 @@ async def _learn_vision(
     if state != "unreadable":
         tpl.settings = {**tpl.settings, "vision_spec": spec}  # gán mới để ORM ghi JSON
     return state
+
+
+async def attach_vision_rows(
+    session: AsyncSession,
+    job_id: str,
+    vision: dict[str, Any] | None,
+    shadow: dict[str, Any],
+    check: dict[str, Any],
+) -> None:
+    """ADR-041: ghi bản đối chiếu Vision về sau kết quả. Caller giữ khóa ghi và commit.
+
+    Review gửi trước lúc này chưa dạy được bộ nhớ dòng Vision → dạy bù tại đây, chỉ khi review đó
+    đã thêm mẫu (ảnh trùng không thêm mẫu, đường chờ Vision cũng không học lại).
+    """
+    job = await session.get(ExtractionJob, job_id)
+    result = await session.get(ExtractionResult, job_id)
+    if job is None or result is None:
+        return
+    result.vision = vision
+    result.shadow = shadow
+    result.checks = [*result.checks, check]
+    review = await session.scalar(
+        select(Review)
+        .where(Review.job_id == job_id)
+        .order_by(Review.created_at.desc(), Review.id.desc())
+        .limit(1)
+    )
+    if review is None:
+        return
+    sampled = await session.scalar(
+        select(TemplateSample.id).where(TemplateSample.job_id == job_id).limit(1)
+    )
+    if sampled is None:
+        return
+    await _learn_vision(
+        session,
+        job,
+        result,
+        review.values,
+        {"outcome": review.learning_outcome, "template_id": job.template_id},
+    )
 
 
 async def _vision_only_rows(session: AsyncSession) -> list[ScreenTemplate]:

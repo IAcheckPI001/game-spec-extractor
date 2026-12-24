@@ -1,6 +1,6 @@
 # Luồng xử lý trích xuất (pipeline)
 
-> Cập nhật lần cuối: 2026-12-14 · ADR-037 · Trạng thái: **Thiết kế + pipeline v1 đã chạy một phần** (xem §0 Hiện trạng)
+> Cập nhật lần cuối: 2026-12-24 · ADR-041 · Trạng thái: **Thiết kế + pipeline v1 đã chạy một phần** (xem §0 Hiện trạng)
 > Liên quan: [LABELS.md](LABELS.md) (template/cấu hình theo loại màn hình) · [API.md](API.md#field) (định dạng kết quả) · [ADR-010](DECISIONS.md) (nhận dạng loại màn hình + học mẫu)
 
 ## 0. Hiện trạng code (pipeline v1, 2026-12-04)
@@ -29,6 +29,7 @@ Các mục §1–§6 là **thiết kế đích**. Code hiện tại (`src/specsn
 | 8 Kiểm chứng | Bảng §3 | Chỉ một phần: quality, `stray_text_filter`, `screen_match*`, `vision_reads`, `vision_gate`, `sticker_mask`, `confidence_shadow` (ADR-019), `vision_row_memory` (ADR-024), `vision_position_memory` (ADR-031). Chưa có `range_*`, `history_*`, `duplicate_image`, `local_quality_*` |
 | 9 Chấm tin cậy | Công thức v1 | Đối chiếu Vision theo [ADR-019](DECISIONS.md), lưu `shadow` và check `confidence_shadow`. Quyết định đề xuất từ shadow chỉ dùng báo cáo. Chờ chọn nhánh trước khi khởi chạy Vision. `SPECSNAP_CONFIDENCE_SHADOW=true` vẫn bỏ qua Vision cho `auto` ngoài audit. |
 | 9b Cổng template OCR | [ADR-036](DECISIONS.md) | `learning`, `relearning` và seed chưa có bản ghi chạy OCR cùng Vision đọc mọi dòng, `needs_review` với lý do `learning`. Trong `auto`, trích sạch và khớp trực tiếp thì `accepted` với `result.source = auto`, còn lại `needs_review` với `low_confidence`. Mặc định 5% ảnh đạt chuyển sang `audit_sample`, thêm Vision và yêu cầu xác nhận. |
+| 9c Trả kết quả sớm ([ADR-041](DECISIONS.md)) | — | Số do OCR đọc → job `completed` không chờ Vision đọc mọi dòng; `vision`, `shadow`, `confidence_shadow` ghi bổ sung khi lượt đọc xong, review đến trước vẫn được dạy bù. Đường lấy số từ Vision vẫn chờ. |
 | 10 Vòng học | Như §3 | Định vị ngược từ IN/OUT, kiểm tra quy tắc trên mẫu đã duyệt, gắn hoặc tạo phiên bản template. Khi nhiều ô khớp, thử quy tắc trên ảnh độc lập đã xác nhận. Còn đúng hai ô không nhãn cùng giá trị thì học thành cặp ô ([ADR-025](DECISIONS.md)). Một lần review kết thúc việc của người dùng. Khi OCR hụt số, khả năng học tên dòng Vision phụ thuộc vào dữ liệu Vision theo dòng và một template đích. Đo bằng `eval/replay.py` theo thứ tự upload, mỗi ảnh chỉ gửi một review bằng số. Xem [ADR-016 đến ADR-022](DECISIONS.md). |
 
 **Điều kiện tự duyệt**. Matcher phải khớp ngay cả khi có `label`. Cần hai ô riêng, đủ IN/OUT, không cờ bất thường, kể cả `rounding_unknown` và `mixed_row`. Kiểm độ tin cậy của dòng OCR theo `thresholds.field_accept` (mặc định 0,92). Nếu trường luôn có dấu thập phân trong các lượt đúng mà nay thiếu dấu, yêu cầu review. Khi có ít nhất ba dòng đo được và góc nghiêng tuyệt đối trung vị trên 15°, gắn `screen_tilted`. Đây là tín hiệu về hướng chữ. Pipeline chưa đo biến dạng phối cảnh hoặc tự cắt tứ giác màn hình.

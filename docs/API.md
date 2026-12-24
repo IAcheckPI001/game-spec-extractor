@@ -1,6 +1,6 @@
 # Đặc tả API — v1
 
-> Cập nhật lần cuối: 2026-12-14 · ADR-037 · Đã đối chiếu Responses của Swagger với API v1. Hướng dẫn khách hàng: [Gửi ảnh, lấy kết quả và xác nhận IN/OUT](TICH_HOP_API.md). Bản hiện tại có API extraction, labels, quản lý key, cấu hình học và giao diện kiểm thử. Trạng thái pipeline ở [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04).
+> Cập nhật lần cuối: 2026-12-24 · ADR-041 · Đã đối chiếu Responses của Swagger với API v1. Hướng dẫn khách hàng: [Gửi ảnh, lấy kết quả và xác nhận IN/OUT](TICH_HOP_API.md). Bản hiện tại có API extraction, labels, quản lý key, cấu hình học và giao diện kiểm thử. Trạng thái pipeline ở [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04).
 > Mọi thay đổi endpoint/schema/mã lỗi phải sửa file này **trong cùng commit** với code.
 > Từ [ADR-010](DECISIONS.md): client chỉ cần gửi **ảnh**; hệ thống tự nhận dạng loại màn hình và học từ xác nhận của người dùng (mục 5.5).
 
@@ -156,6 +156,8 @@ Response: `Extraction` đã cập nhật (`result.source = "human"`, `review.sta
 | `recorded` | `reason = stale_prediction` khi phiên bản, quy tắc hoặc đợt học đã đổi. Review vẫn chốt số của ảnh này. Không dùng dự đoán cũ để học hay tăng bộ đếm. |
 
 `learning` có `template_id`, `template_status`, `template_version` và `reason` khi áp dụng. Với `unlocalized`, lý do là `no_text_lines`, `value_not_read_by_ocr` hoặc `cannot_derive_rule`. Với `ambiguous`, lý do là `awaiting_distinguishing_example`. Khi ảnh đã duyệt trước đó giúp học được quy tắc, `learning.evidence = "prior_reviews"`. Khi có lần đọc mọi dòng và template đích, `learning.vision` có thể là `learned`, `narrowed`, `reset`, `partial` hoặc `unreadable`. [ADR-019](DECISIONS.md)
+
+**Đối chiếu Vision chạy sau kết quả** ([ADR-041](DECISIONS.md)). Khi IN/OUT do OCR đọc, job `completed` trước khi Vision đối chiếu xong. Lúc đó `checks` chưa có `confidence_shadow`, `usage.usage_status` có thể là `partial` với token `null` (kể cả trong webhook). Đọc lại job sau để lấy đủ. Review gửi trong khoảng này vẫn được nhận và không có `learning.vision`; bộ nhớ dòng được dạy bù khi Vision trả lời. IN/OUT, `status` và `decision` không đổi.
 
 Một số giá trị khác của `learning.vision` ([ADR-030](DECISIONS.md)):
 - `kept`: review `ambiguous` mâu thuẫn bộ nhớ đã có, nên bộ nhớ được giữ nguyên.

@@ -1,6 +1,6 @@
 # Nhật ký quyết định (ADR)
 
-> Cập nhật lần cuối: 2026-12-14 · ADR-037
+> Cập nhật lần cuối: 2026-12-24 · ADR-041
 
 > Append-only: không sửa nội dung ADR đã `Accepted`; muốn thay đổi → tạo ADR mới với `Thay thế: ADR-xxx` và đổi trạng thái ADR cũ thành `Superseded`.
 > Mẫu: [templates/adr.md](templates/adr.md)
@@ -47,8 +47,31 @@
 | ADR-038 | Chọn nhà cung cấp Vision theo cấu hình: Anthropic (mặc định) hoặc OpenAI bằng API key | Accepted | 2026-12-14 |
 | ADR-039 | Mức 0 chỉ dùng bộ nhớ dòng của template giống màn hình (điểm ≥ 0,4) | Accepted | 2026-12-14 |
 | ADR-040 | Nhận dạng màn hình khi OCR đọc kém: chữ phụ gần đúng và tiêu đề do Vision đọc | Accepted | 2026-12-14 |
+| ADR-041 | Số do OCR đọc được trả ngay; Vision đối chiếu ghi bổ sung sau khi job đã `completed` | Accepted | 2026-12-24 |
 
 ---
+
+## ADR-041 — Trả kết quả trước, đối chiếu Vision chạy sau
+
+- **Trạng thái**: Accepted · 2026-12-24
+- **Thay thế**: — (đổi thời điểm của lượt đọc mọi dòng trong ADR-019, ADR-035, ADR-036; không đổi điều kiện gọi Vision)
+- **Bối cảnh**: Với template OCR đang học (hoặc mẫu kiểm tra), Vision đọc mọi dòng chỉ để đối chiếu và dạy bộ nhớ dòng, không đổi IN/OUT hay `decision`, nhưng job vẫn chờ nó. Đo trên DB dev từ 10/12: phần ngoài OCR của đường `seed:*` trung vị 8,2 s, p90 25 s (9 job).
+- **Quyết định**:
+  - Khi số của cả ảnh do OCR/locator trích, worker lưu kết quả và chuyển job sang `completed` mà không chờ Vision. Khi lượt đọc xong, worker ghi bổ sung `extraction_results.vision`, `shadow` và check `confidence_shadow` trong một transaction `BEGIN IMMEDIATE`.
+  - Review gửi trước lúc đó vẫn được nhận. Khi Vision về, worker dạy bù bộ nhớ dòng bằng đáp án của review mới nhất, chỉ khi review đó đã thêm mẫu (ảnh trùng SHA không học lại).
+  - Đường lấy số từ Vision (Vision tổng quát, template chỉ có Vision, nhận dạng theo tiêu đề Vision) vẫn chờ như cũ.
+  - Khi worker dừng, nó chờ các lượt đối chiếu đang chạy.
+- **Phương án đã cân nhắc**:
+  - Bỏ lượt đọc mọi dòng ở pha học: nhanh và rẻ hơn nhưng mất dữ liệu dạy bộ nhớ dòng và số liệu đối chiếu.
+  - Đưa thành job riêng trong hàng chờ: không mất khi tiến trình chết, nhưng cần bảng hoặc loại job mới.
+  - Hoãn webhook tới khi có đối chiếu: người nhận webhook sẽ không được lợi về tốc độ.
+- **Hệ quả**:
+  - Kết quả trả sớm hơn đúng bằng thời gian chờ Vision còn lại sau OCR; IN/OUT, `status`, `decision` không đổi.
+  - Ngay khi `completed`, `checks` chưa có `confidence_shadow`, `usage.usage_status` có thể là `partial` và token `null` (webhook gửi ngay cũng vậy). Client tính token phải đọc lại job sau.
+  - `learning.vision` vắng trong phản hồi review nếu review đến trước Vision.
+  - Tiến trình chết giữa chừng thì mất bản đối chiếu của job đó (kết quả và đáp án vẫn còn).
+  - Worker nhận job kế tiếp trong khi lượt Vision trước còn chạy, nên số lượt gọi đồng thời có thể tăng, chưa có giới hạn riêng.
+  - Code: `pipeline/run.py` (`defer_rows`), `pipeline/stub.py` (`PendingShadow`), `worker/runner.py`, `learning/service.py` (`attach_vision_rows`). Test: `tests/test_deferred_vision.py`.
 
 ## ADR-040 — Nhận dạng màn hình khi OCR đọc kém: chữ phụ gần đúng và tiêu đề Vision
 

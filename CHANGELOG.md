@@ -1,10 +1,12 @@
 # Changelog
 
-> Cập nhật lần cuối: 2026-12-14 · ADR-037
+> Cập nhật lần cuối: 2026-12-24 · ADR-041
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), phiên bản theo [SemVer](https://semver.org/). Ghi những thay đổi ảnh hưởng tới **hành vi/hợp đồng của dịch vụ** (API, kết quả trích xuất, nhãn). Tiến độ làm việc hằng ngày ghi ở [docs/progress/log/](docs/progress/log/).
 
 ## [Unreleased]
+
+- Job có số do OCR đọc (template đang học hoặc mẫu kiểm tra) `completed` ngay, không chờ Vision đối chiếu. `checks[confidence_shadow]` và token Vision xuất hiện sau đó; lúc mới `completed` (và trong webhook) `usage.usage_status` có thể là `partial`, token `null`. IN/OUT và `decision` không đổi. [ADR-041](docs/DECISIONS.md)
 
 - LoL v2 khôi phục dòng `TOTAL BILLS IN` khi hỏng tiền tố và xử lý trường hợp hai template gần điểm. Keno v2 đọc hai ô MASTER bằng RapidOCR và có thể dùng Vision khi thiếu cặp lúc học. Các cờ `weak_row_anchor`, `column_position`, `title_anchor` giữ ảnh lại để xác nhận. [ADR-037](docs/DECISIONS.md)
 

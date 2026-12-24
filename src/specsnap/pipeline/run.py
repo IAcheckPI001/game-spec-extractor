@@ -14,7 +14,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from difflib import SequenceMatcher
-from functools import cache
+from functools import cache, partial
 from importlib import resources
 from typing import Any
 
@@ -35,7 +35,7 @@ from specsnap.pipeline.learned import (
 from specsnap.pipeline.locators import ANCHOR_MIN, REGISTRY
 from specsnap.pipeline.match import DEFAULT_ACCEPT, DEFAULT_MARGIN, MatchResult, match, signals
 from specsnap.pipeline.normalize import clean_numeric, normalize
-from specsnap.pipeline.stub import PipelineOutput
+from specsnap.pipeline.stub import PendingShadow, PipelineOutput
 from specsnap.pipeline.textlines import TextLine, compact, group_rows, main_cluster
 from specsnap.pipeline.vision import VisionReader, VisionReading, verify_reads
 from specsnap.pipeline.vision_rows import (
@@ -473,8 +473,7 @@ def apply_position_memory(
     }
 
 
-def _finish_shadow(
-    out: PipelineOutput,
+def _score_rows(
     fut: "Future[VisionRows] | None",
     deadline: Deadline | None,
     *,
@@ -482,9 +481,9 @@ def _finish_shadow(
     source: str | None,
     info: Mapping[str, TemplateInfo] | None,
     lines: list[TextLine],
-) -> None:
-    """Chấm đồng thuận chạy bóng, gắn vào `out` (vision, shadow, check). Không bao giờ làm hỏng
-    job và không đổi `decision`: Vision lỗi/quá hạn → chỉ ghi lại."""
+) -> tuple[dict[str, Any] | None, dict[str, Any], dict[str, Any]]:
+    """Chờ lần đọc mọi dòng rồi chấm đồng thuận → (vision, shadow, check). Vision lỗi/quá hạn
+    → chỉ ghi lại, không ném ra."""
     vr, error = _await_rows(fut, deadline)
     ti = (info or {}).get(source or "")
     shadow = score_shadow(
@@ -497,9 +496,24 @@ def _finish_shadow(
         vision_error=error,
     )
     log.info("confidence_shadow %s", shadow_check(shadow)["detail"])
-    out.vision = vr.to_json() if vr is not None else None
-    out.shadow = shadow
-    out.checks = [*out.checks, shadow_check(shadow)]
+    return (vr.to_json() if vr is not None else None), shadow, shadow_check(shadow)
+
+
+def _finish_shadow(
+    out: PipelineOutput,
+    fut: "Future[VisionRows] | None",
+    deadline: Deadline | None,
+    *,
+    ocr_fields: dict[str, dict[str, Any]] | None,
+    source: str | None,
+    info: Mapping[str, TemplateInfo] | None,
+    lines: list[TextLine],
+) -> None:
+    """Chấm đồng thuận chạy bóng, gắn vào `out` (vision, shadow, check). Không đổi `decision`."""
+    out.vision, out.shadow, entry = _score_rows(
+        fut, deadline, ocr_fields=ocr_fields, source=source, info=info, lines=lines
+    )
+    out.checks = [*out.checks, entry]
 
 
 BENIGN_REASONS = frozenset({"rounding_unknown"})  # cờ không làm mất "trích sạch"
@@ -854,6 +868,7 @@ def run_pipeline(
     shadow: bool = False,
     template_info: Mapping[str, TemplateInfo] | None = None,
     audit_rate: float = 0.0,
+    defer_rows: bool = False,
 ) -> PipelineOutput:
     """`vision`: reader đã qua cổng allow_external_llm (do worker quyết định); None = không gọi.
 
@@ -867,6 +882,8 @@ def run_pipeline(
     `match_select`: cờ kiểm thử luồng chỉ-có-ảnh (ADR-015) — không có profile từ nhãn thì để
     `match` chọn; màn hình lạ → Vision tổng quát nếu cổng mở.
     `shadow`: chấm đồng thuận sau khi chọn template, bỏ qua auto ngoài mẫu audit.
+    `defer_rows`: (ADR-041) số do OCR đọc thì không chờ Vision đối chiếu; trả `pending_shadow` để
+    người gọi ghi bổ sung sau. Đường lấy số từ Vision vẫn chờ.
     """
     # Quality gate chạy trước mọi nhánh khác: ảnh hỏng luôn bị loại, kể cả khi job sẽ rơi về
     # pipeline giả (không nhãn + tắt match_select, thiếu OCR, nhãn cần Vision mà cổng đóng).
@@ -1119,19 +1136,23 @@ def run_pipeline(
         ocr_prediction=prediction,
     )
     if score_rows and vision is not None:
-        _finish_shadow(
-            out,
-            rows_fut,
-            deadline,
-            ocr_fields=ocr_fields,
-            source=source,
-            info=template_info,
-            lines=lines,
-        )
-        out.timings_ms = {
-            **(out.timings_ms or {}),
-            "total": round((time.perf_counter() - t0) * 1000),
+        evidence: dict[str, Any] = {
+            "ocr_fields": ocr_fields,
+            "source": source,
+            "info": template_info,
+            "lines": lines,
         }
+        if defer_rows and ocr_fields is not None and rows_fut is not None and not rows_fut.done():
+            # Hạn chót 0: `score` không chờ thêm nếu người gọi đã bỏ cuộc trước khi Vision xong.
+            out.pending_shadow = PendingShadow(
+                rows_fut, partial(_score_rows, rows_fut, Deadline.after(0), **evidence)
+            )
+        else:
+            _finish_shadow(out, rows_fut, deadline, **evidence)
+            out.timings_ms = {
+                **(out.timings_ms or {}),
+                "total": round((time.perf_counter() - t0) * 1000),
+            }
     elif memory_rows is not None:
         out.vision = memory_rows.to_json()  # để review dạy bộ nhớ dòng như khi chạy bóng
     return out

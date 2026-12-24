@@ -1,6 +1,6 @@
 # Kiến trúc hệ thống
 
-> Cập nhật lần cuối: 2026-12-14 · ADR-038 · Trạng thái: **Thiết kế và khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
+> Cập nhật lần cuối: 2026-12-24 · ADR-041 · Trạng thái: **Thiết kế và khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
 
 `organizations.settings.learning_enabled` bật học theo tổ chức, mặc định true. Ngưỡng `screen_templates.settings.k/n` dùng chung. API review và đổi ngưỡng dùng `BEGIN IMMEDIATE` trước khi đọc trạng thái để các thao tác kiểm SHA và cập nhật chuỗi diễn ra tuần tự. Worker kiểm lại trạng thái, quy tắc và đợt học khi giữ khóa ghi kết quả. Xem [ADR-036](DECISIONS.md).
 > Liên quan: [API.md](API.md) · [PIPELINE.md](PIPELINE.md) · [LABELS.md](LABELS.md) · [DECISIONS.md](DECISIONS.md)
@@ -227,7 +227,7 @@ Khi cần phân biệt ô trùng số, bộ học dùng `image_sha256` và `org_
 | final | jsonb, null | Giá trị cuối khách nên dùng `{in, out, source: "auto"\|"human"}`; điền khi `accepted` hoặc sau review |
 | text_lines, profile_source | jsonb / text, null | Dòng OCR cụm chính và profile đã dùng. Ô đọc lần hai có thêm `cell = [tên cột, chỉ số hàng]` trong JSON theo ADR-037. Không tính ô này vào dấu vân tay. Dữ liệu cũ vẫn đọc được |
 | screen_group_key | text, null | SHA-256 của tập nhãn chữ OCR chuẩn hóa, có chỉ mục để tìm review cùng nhóm. Migration 0004 bổ sung khóa cho kết quả đã được người dùng duyệt và còn đủ nhãn. |
-| vision | jsonb, null | Vision đọc mọi dòng `{screen_title, rows, in_guess, out_guess}` khi chạy bóng ([ADR-019](DECISIONS.md), migration 0003) — học bộ nhớ tên dòng khi có review |
+| vision | jsonb, null | Vision đọc mọi dòng `{screen_title, rows, in_guess, out_guess}` khi chạy bóng ([ADR-019](DECISIONS.md), migration 0003) — học bộ nhớ tên dòng khi có review. Khi số do OCR đọc, cột này (cùng `shadow`) được ghi sau khi job đã `completed` ([ADR-041](DECISIONS.md)) |
 | shadow | jsonb, null | Kết quả chấm đồng thuận lúc xử lý (`rules`, `agree`, `would_accept`, `values`, `template_status`) — không đổi `decision`; `python -m specsnap.cli shadow-report` |
 
 ### `reviews`

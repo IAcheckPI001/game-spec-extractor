@@ -1,6 +1,6 @@
 # SpecSnap API v1 · Hướng dẫn tích hợp cho backend
 
-Cập nhật lần cuối ngày 14/12/2026.
+Cập nhật lần cuối ngày 24/12/2026.
 
 Một ảnh tương ứng với một công việc xử lý (`job`). Backend gửi ảnh để nhận `id`, dùng `id` để lấy hai số máy đọc, rồi gửi xác nhận hoặc số người dùng đã sửa. Giá trị để ghi vào hệ thống nghiệp vụ sau khi duyệt là **`result.in` và `result.out`**.
 
@@ -100,6 +100,8 @@ Phản hồi **HTTP 200**, các trường chính sau khi worker xử lý xong:
 | `review.status = done` | Đọc hai số đã chốt từ `result`. |
 
 Ảnh gốc có thể lấy bằng `GET /v1/extractions/{id}/artifacts/original` với cùng header. API trả nội dung ảnh trực tiếp. `410 artifact_expired` nghĩa là ảnh đã hết thời hạn lưu.
+
+Hai số và quyết định đã đầy đủ ngay khi `completed`. Lượt đối chiếu nội bộ có thể còn chạy: `usage.usage_status = "partial"` với token `null` là bình thường (kể cả trong webhook). Cần số token thì GET lại job sau khoảng một phút.
 
 ## 3. Xác nhận hoặc sửa IN/OUT
 

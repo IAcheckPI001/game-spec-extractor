@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from functools import cached_property, partial
 from typing import Any
 
-from sqlalchemy import Engine, create_engine, select, update
+from sqlalchemy import Engine, create_engine, select, text, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -24,10 +24,10 @@ from specsnap.db.models import (
 )
 from specsnap.db.session import configure_sqlite
 from specsnap.db.usage import VisionUsage
-from specsnap.learning.service import TemplateStoreCache, current_prediction
+from specsnap.learning.service import TemplateStoreCache, attach_vision_rows, current_prediction
 from specsnap.pipeline.deadline import Deadline, PipelineTimeout
 from specsnap.pipeline.run import run_pipeline
-from specsnap.pipeline.stub import PipelineOutput
+from specsnap.pipeline.stub import PendingShadow, PipelineOutput
 from specsnap.pipeline.vision import MeteredVisionReader, build_reader
 from specsnap.queue.base import JobQueue
 from specsnap.storage.base import ObjectStore
@@ -59,6 +59,7 @@ class Worker:
         self._stop = asyncio.Event()
         self._vision: MeteredVisionReader | None = None
         self._templates = TemplateStoreCache()
+        self._followups: set[asyncio.Task[None]] = set()
 
     @cached_property
     def _usage_engine(self) -> Engine:
@@ -108,6 +109,29 @@ class Worker:
             except Exception:
                 # Persistence itself may be unavailable. Janitor recovers the lease.
                 log.exception("Cannot persist attempt for %s", job_id)
+        await self.drain()
+
+    async def drain(self) -> None:
+        """Chờ các lượt đối chiếu Vision còn chạy nền (ADR-041)."""
+        if self._followups:
+            await asyncio.gather(*self._followups, return_exceptions=True)
+
+    async def _attach_shadow(self, job_id: str, pending: PendingShadow) -> None:
+        """Ghi bản đối chiếu Vision vào kết quả đã trả. Lỗi ở đây không đổi trạng thái job."""
+        try:
+            # Lỗi/quá hạn của lần đọc được `score` ghi lại; shield để không hủy future đang chạy.
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(
+                    asyncio.shield(asyncio.wrap_future(pending.rows)),
+                    timeout=self.settings.job_timeout_s,
+                )
+            vision, shadow, check = await asyncio.to_thread(pending.score)
+            async with self._sf() as session:
+                await session.execute(text("BEGIN IMMEDIATE"))
+                await attach_vision_rows(session, job_id, vision, shadow, check)
+                await session.commit()
+        except Exception:  # noqa: BLE001 — kết quả đã trả; mất bản đối chiếu chỉ mất dữ liệu học
+            log.exception("Cannot attach Vision rows to %s", job_id)
 
     async def process(self, job_id: str) -> None:
         started = utcnow()
@@ -186,6 +210,7 @@ class Worker:
                         shadow=self.settings.confidence_shadow,
                         template_info=templates.info,
                         audit_rate=self.settings.audit_rate,
+                        defer_rows=True,
                     )
                 ),
                 timeout=self.settings.job_timeout_s,
@@ -207,11 +232,16 @@ class Worker:
                 job_id, type(exc).__name__, str(exc) or "lỗi không rõ", started, attempt
             )
             return
-        await self._complete(job_id, output, started, attempt)
+        saved = await self._complete(job_id, output, started, attempt)
+        if saved and output.pending_shadow is not None:
+            task = asyncio.create_task(self._attach_shadow(job_id, output.pending_shadow))
+            self._followups.add(task)
+            task.add_done_callback(self._followups.discard)
 
     async def _complete(
         self, job_id: str, out: PipelineOutput, started: datetime, attempt: int
-    ) -> None:
+    ) -> bool:
+        """False = lượt này đã bị lượt khác thay, không ghi gì."""
         now = utcnow()
         async with self._sf() as session, session.begin():
             job = await session.scalar(
@@ -225,7 +255,7 @@ class Worker:
                 .returning(ExtractionJob)
             )
             if job is None:
-                return
+                return False
             # The UPDATE above holds the same SQLite writer lock as a review.
             # A cached template can have changed while the OCR thread was busy.
             source = out.profile_source or ""
@@ -293,6 +323,7 @@ class Worker:
                     decision=out.decision, duration_ms=int((now - started).total_seconds() * 1000)
                 )
             )
+        return True
 
     async def _fail(
         self,

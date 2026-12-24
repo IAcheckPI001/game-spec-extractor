@@ -1,6 +1,6 @@
 # Trạng thái dự án
 
-> Cập nhật lần cuối: 2026-12-14 bởi codex · Đã kiểm tra LoL và Keno theo ADR-037.
+> Cập nhật lần cuối: 2026-12-24 bởi claude · Trả kết quả không chờ Vision đối chiếu (ADR-041).
 > File này **ghi đè** — luôn phản ánh hiện tại. Lịch sử nằm trong [log/](log/).
 
 ## Giai đoạn hiện tại
@@ -26,6 +26,8 @@ Swagger trên máy dev đã mô tả response của 15 thao tác, gồm mã HTTP
 [Chặn bộ nhớ dòng chéo](log/2026-12-14-claude-row-memory-gate.md) theo ADR-039: phát lại 33 job Vision tổng quát, trường đúng 34 → 36/66. Ảnh Keno chụp nguyên khung vẫn chưa được nhận dạng, đi Vision tổng quát và hay sai; tạm thời gửi `label=keno`.
 
 [Nhận dạng màn hình khi OCR đọc kém](log/2026-12-14-claude-screen-hints.md) theo ADR-040: 12 ảnh Keno từng rơi về Vision tổng quát nay vào `seed:keno`. Chưa đo IN/OUT thật trên đường này (cần Vision).
+
+[Trả kết quả sớm](log/2026-12-24-claude-deferred-vision-rows.md) theo ADR-041: số do OCR đọc thì job `completed` không chờ Vision đối chiếu; bản đối chiếu ghi bổ sung sau. 291 test đạt, chưa đo độ trễ của luồng này với Vision thật. Server đang chạy (nếu có) cần khởi động lại để nạp code.
 
 ## Đang làm
 

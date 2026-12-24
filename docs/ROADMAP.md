@@ -1,6 +1,6 @@
 # Lộ trình triển khai
 
-> Cập nhật lần cuối: 2026-12-14 · Nhận dạng LoL, Keno và đối chứng ADR-037.
+> Cập nhật lần cuối: 2026-12-24 · Trả kết quả không chờ Vision đối chiếu (ADR-041).
 > Chi tiết kỹ thuật đã tách sang [ARCHITECTURE.md](ARCHITECTURE.md), [API.md](API.md), [PIPELINE.md](PIPELINE.md), [LABELS.md](LABELS.md). File này chỉ giữ **mục tiêu, tiêu chí, checklist giai đoạn, rủi ro**. Tick checkbox khi hoàn thành và ghi nhật ký phiên.
 
 ## 1. Mục tiêu
@@ -97,6 +97,7 @@ Dịch vụ API độc lập nhận **ảnh** chụp màn hình máy chơi game 
 - [x] Học cách làm tròn theo template từ số người dùng sửa (`drop_fraction`, hồi quy chặt, seed dùng lớp đè trong DB, CLI `relearn-rounding`) ([ADR-020](DECISIONS.md), 2026-12-04)
 - [ ] Chấm tin cậy v1 + chọn `field_accept` theo nhãn từ đường precision–coverage
   - [x] Luật đồng thuận OCR template + Vision (A/B/S), Vision đọc mọi dòng + bộ nhớ theo tên dòng, **chạy bóng** (`SPECSNAP_CONFIDENCE_SHADOW`), `shadow-report`, replay `--vision-cache` ([ADR-019](DECISIONS.md), 2026-12-04)
+  - [x] Không chờ Vision đối chiếu khi số do OCR đọc: trả kết quả trước, ghi bổ sung sau ([ADR-041](DECISIONS.md), 2026-12-24)
   - [ ] Tích lũy bằng chứng chạy bóng tới cận trên tỉ lệ sai 95% ≤ 0,5% (~600 ca đồng thuận không sai), rồi ADR bật `accepted` thật + `audit_rate`
 - [ ] `reject_reasons` hướng dẫn chụp lại
 - [ ] (Tùy chọn) check lịch sử khi có `machine_id`
