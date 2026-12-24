@@ -155,12 +155,15 @@ class AnthropicVisionReader(MeteredVisionReader):
 
     provider = "anthropic"
 
-    def __init__(self, api_key: str, model: str, *, timeout_s: float = 30.0) -> None:
+    def __init__(
+        self, api_key: str, model: str, *, timeout_s: float = 30.0, effort: str = "default"
+    ) -> None:
         import anthropic
 
         from specsnap.pipeline.vision_http import anthropic_http_client
 
         super().__init__(model)
+        self._effort = effort
         self._client = anthropic.Anthropic(
             api_key=api_key, timeout=timeout_s, max_retries=1, http_client=anthropic_http_client()
         )
@@ -177,7 +180,11 @@ class AnthropicVisionReader(MeteredVisionReader):
             },
             {"type": "text", "text": instructions},
         ]
+        extra: dict[str, Any] = {}
+        if self._effort != "default":
+            extra["output_config"] = {"effort": self._effort}
         resp = self._client.messages.create(
+            **extra,
             model=self._model,
             max_tokens=budget,
             system=system,
@@ -251,6 +258,7 @@ def build_reader(
     openai_model: str | None,
     openai_base_url: str | None = None,
     timeout_s: float = 30.0,
+    anthropic_effort: str = "default",
 ) -> MeteredVisionReader | None:
     """Reader của nhà cung cấp đang chọn; thiếu key (hoặc model OpenAI) → None (Vision tắt)."""
     if provider == "openai":
@@ -261,7 +269,9 @@ def build_reader(
         )
     if not anthropic_api_key:
         return None
-    return AnthropicVisionReader(anthropic_api_key, anthropic_model, timeout_s=timeout_s)
+    return AnthropicVisionReader(
+        anthropic_api_key, anthropic_model, timeout_s=timeout_s, effort=anthropic_effort
+    )
 
 
 # ---------- Lớp B: kiểm chứng cục bộ ----------

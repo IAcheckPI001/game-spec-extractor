@@ -86,6 +86,7 @@ class Worker:
                 openai_model=s.openai_vision_model,
                 openai_base_url=s.openai_base_url,
                 timeout_s=s.vision_timeout_s,
+                anthropic_effort=s.vision_effort,
             )
         return self._vision
 

@@ -47,6 +47,7 @@ Sửa `.env`. Ít nhất hãy đổi `SPECSNAP_KEY_PEPPER` thành một chuỗi 
 | `SPECSNAP_MATCH_SELECT` | `false` | `true` cho phép gửi ảnh không có nhãn và chạy pipeline thật |
 | `SPECSNAP_ALLOW_EXTERNAL_LLM` | `false` | Bật Vision LLM (ảnh sẽ rời máy chủ), cần key của nhà cung cấp đang chọn |
 | `SPECSNAP_VISION_PROVIDER` | `anthropic` | `anthropic` (dùng `SPECSNAP_ANTHROPIC_API_KEY`, `SPECSNAP_VISION_MODEL`) hoặc `openai` (dùng `SPECSNAP_OPENAI_API_KEY`, bắt buộc `SPECSNAP_OPENAI_VISION_MODEL`, tùy chọn `SPECSNAP_OPENAI_BASE_URL`; cài extra `[openai]`). [ADR-038](docs/DECISIONS.md) |
+| `SPECSNAP_VISION_EFFORT` | `low` | Mức suy luận của model Anthropic: `low`, `medium`, `high`, hoặc `default` (không gửi tham số, dùng cho model không nhận `effort` như Haiku 4.5). [ADR-042](docs/DECISIONS.md) |
 | `SPECSNAP_STICKER_MASK` | `off` | Tô đen tem QR: `off`, `shadow`, `on` |
 | `SPECSNAP_CONFIDENCE_SHADOW` | `false` | Ghi đối chiếu Vision, bỏ qua ảnh `auto` ngoài mẫu kiểm tra |
 | `SPECSNAP_AUDIT_RATE` | `0.05` | Tỉ lệ ảnh `auto` đủ điều kiện chuyển sang kiểm tra có Vision |

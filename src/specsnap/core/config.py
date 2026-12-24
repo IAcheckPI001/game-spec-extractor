@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     vision_provider: Literal["anthropic", "openai"] = "anthropic"
     anthropic_api_key: str | None = None
     vision_model: str = "claude-sonnet-5-5"  # model Anthropic
+    # ADR-042: mức suy luận của model Anthropic. `default` = không gửi tham số (dùng cho model
+    # không nhận `effort`, VD Haiku 4.5). Không áp dụng cho OpenAI.
+    vision_effort: Literal["low", "medium", "high", "default"] = "low"
     openai_api_key: str | None = None
     openai_vision_model: str | None = None  # bắt buộc khi chọn openai và có key
     openai_base_url: str | None = None  # endpoint tương thích OpenAI (tùy chọn)

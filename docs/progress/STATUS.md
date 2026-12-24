@@ -1,6 +1,6 @@
 # Trạng thái dự án
 
-> Cập nhật lần cuối: 2026-12-24 bởi claude · Trả kết quả không chờ Vision đối chiếu (ADR-041).
+> Cập nhật lần cuối: 2026-12-24 bởi claude · Trả kết quả không chờ Vision (ADR-041), cấu hình effort (ADR-042).
 > File này **ghi đè** — luôn phản ánh hiện tại. Lịch sử nằm trong [log/](log/).
 
 ## Giai đoạn hiện tại
@@ -28,6 +28,8 @@ Swagger trên máy dev đã mô tả response của 15 thao tác, gồm mã HTTP
 [Nhận dạng màn hình khi OCR đọc kém](log/2026-12-14-claude-screen-hints.md) theo ADR-040: 12 ảnh Keno từng rơi về Vision tổng quát nay vào `seed:keno`. Chưa đo IN/OUT thật trên đường này (cần Vision).
 
 [Trả kết quả sớm](log/2026-12-24-claude-deferred-vision-rows.md) theo ADR-041: số do OCR đọc thì job `completed` không chờ Vision đối chiếu; bản đối chiếu ghi bổ sung sau. 291 test đạt, chưa đo độ trễ của luồng này với Vision thật. Server đang chạy (nếu có) cần khởi động lại để nạp code.
+
+Thêm `SPECSNAP_VISION_EFFORT` mặc định `low` (ADR-042): Haiku 5.5 đọc mọi dòng p50 4,9 s → 2,9 s trên 20 ảnh, độ đúng không đổi. 300 test đạt. Chưa đo với Sonnet và lần đọc riêng IN/OUT.
 
 ## Đang làm
 

@@ -22,6 +22,24 @@
 - `eval/replay.py --db data/specsnap.db`: 283 ảnh, lần đầu đúng cả hai 156 (55%). Replay không đi qua `run_pipeline` hay worker nên không đo thay đổi này; không so trực tiếp với 152/277 ngày 14/12 (khác số ảnh).
 - Chưa đo độ trễ với Vision thật và chưa chạy server thật.
 
+## Đo thêm: Haiku 5.5 mặc định so với `effort: low` (chưa sửa code)
+20 ảnh đã xác nhận (không trùng), chỉ lần gọi `read_rows`, gọi thật Anthropic API, mỗi ảnh mỗi cấu hình một lần.
+
+| | mặc định (`medium`) | `low` |
+|---|---|---|
+| Độ trễ p50 / p90 / max (s) | 4,92 / 7,63 / 11,99 | 2,90 / 4,40 / 8,80 |
+| Token đầu ra trung bình | 1.144 | 736 |
+| Đọc đủ số IN và OUT | 20/20 | 20/20 |
+| Vision đoán đúng IN/OUT | 11/20 | 11/20 |
+
+- Áp bộ nhớ dòng đã học (14 ảnh có): cả hai đúng cả hai trường 7/14, đúng 15/28 trường, 0 trường sai.
+- Tên dòng giữa hai cấu hình chỉ khớp 152/269 khóa. Chưa đo dao động khi chạy cùng một cấu hình hai lần, nên chưa rõ phần nào do `effort`.
+- Chưa đo lần gọi `read` (đọc riêng IN/OUT).
+
+## Áp dụng: `SPECSNAP_VISION_EFFORT` (ADR-042)
+- Mặc định `low`; `default` = không gửi. Truyền qua `build_reader` (worker) và `eval/run.py --vision`.
+- `tests/test_vision_effort.py`: 9 test. `pytest -q` 300 passed; ruff, mypy sạch.
+
 ## Tài liệu đã cập nhật
 - [x] STATUS.md  - [x] ROADMAP.md  - [x] CHANGELOG.md  - [x] DECISIONS.md  - [ ] OPEN_QUESTIONS.md  - [x] ARCHITECTURE/API/PIPELINE, TICH_HOP_API
 

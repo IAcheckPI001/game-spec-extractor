@@ -74,7 +74,10 @@ def main() -> None:
         if not s.anthropic_api_key:
             sys.exit("--vision cần SPECSNAP_ANTHROPIC_API_KEY (trong .env hoặc môi trường)")
         vision = AnthropicVisionReader(
-            s.anthropic_api_key, s.vision_model, timeout_s=s.vision_timeout_s
+            s.anthropic_api_key,
+            s.vision_model,
+            timeout_s=s.vision_timeout_s,
+            effort=s.vision_effort,
         )
 
     tally: Counter[str] = Counter()

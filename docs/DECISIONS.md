@@ -1,6 +1,6 @@
 # Nhật ký quyết định (ADR)
 
-> Cập nhật lần cuối: 2026-12-24 · ADR-041
+> Cập nhật lần cuối: 2026-12-24 · ADR-042
 
 > Append-only: không sửa nội dung ADR đã `Accepted`; muốn thay đổi → tạo ADR mới với `Thay thế: ADR-xxx` và đổi trạng thái ADR cũ thành `Superseded`.
 > Mẫu: [templates/adr.md](templates/adr.md)
@@ -48,6 +48,16 @@
 | ADR-039 | Mức 0 chỉ dùng bộ nhớ dòng của template giống màn hình (điểm ≥ 0,4) | Accepted | 2026-12-14 |
 | ADR-040 | Nhận dạng màn hình khi OCR đọc kém: chữ phụ gần đúng và tiêu đề do Vision đọc | Accepted | 2026-12-14 |
 | ADR-041 | Số do OCR đọc được trả ngay; Vision đối chiếu ghi bổ sung sau khi job đã `completed` | Accepted | 2026-12-24 |
+| ADR-042 | Mức suy luận Vision Anthropic cấu hình được, mặc định `low` | Accepted | 2026-12-24 |
+
+---
+
+## ADR-042 — Mức suy luận của Vision Anthropic
+
+- **Trạng thái**: Accepted · 2026-12-24
+- **Bối cảnh**: Không gửi `effort` thì model tự dùng mức mặc định (Haiku 5.5: `medium`), tốn token suy nghĩ và thời gian. Đo 20 ảnh, lần đọc mọi dòng, Haiku 5.5: p50 4,92 s → 2,90 s, p90 7,63 s → 4,40 s ở `low`; đọc đủ IN/OUT 20/20 và đoán đúng 11/20 ở cả hai.
+- **Quyết định**: Thêm `SPECSNAP_VISION_EFFORT` = `low` (mặc định) | `medium` | `high` | `default` (không gửi tham số). Chỉ áp dụng cho Anthropic.
+- **Hệ quả**: Mặc định `low` áp dụng cả cho `claude-sonnet-5-5` (model mặc định), chưa đo. Lần đọc riêng IN/OUT cũng chưa đo. Model không nhận `effort` (Haiku 4.5) phải đặt `default`.
 
 ---
 

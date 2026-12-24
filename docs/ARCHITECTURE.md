@@ -1,6 +1,6 @@
 # Kiến trúc hệ thống
 
-> Cập nhật lần cuối: 2026-12-24 · ADR-041 · Trạng thái: **Thiết kế và khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
+> Cập nhật lần cuối: 2026-12-24 · ADR-042 · Trạng thái: **Thiết kế và khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
 
 `organizations.settings.learning_enabled` bật học theo tổ chức, mặc định true. Ngưỡng `screen_templates.settings.k/n` dùng chung. API review và đổi ngưỡng dùng `BEGIN IMMEDIATE` trước khi đọc trạng thái để các thao tác kiểm SHA và cập nhật chuỗi diễn ra tuần tự. Worker kiểm lại trạng thái, quy tắc và đợt học khi giữ khóa ghi kết quả. Xem [ADR-036](DECISIONS.md).
 > Liên quan: [API.md](API.md) · [PIPELINE.md](PIPELINE.md) · [LABELS.md](LABELS.md) · [DECISIONS.md](DECISIONS.md)
@@ -337,6 +337,7 @@ Volume chứa `data/specsnap.db` và `data/objects/` phải bền vững (mount 
 | `SPECSNAP_MAX_UPLOAD_MB` | `15` | |
 | `SPECSNAP_WORKER_CONCURRENCY` | `2` | |
 | `SPECSNAP_JOB_TIMEOUT_S` | `60` | |
+| `SPECSNAP_VISION_EFFORT` | `low` | `output_config.effort` cho model Anthropic; `default` = không gửi ([ADR-042](DECISIONS.md)) |
 | `SPECSNAP_MATCH_SELECT` | `false` | Luồng chỉ-có-ảnh ([ADR-015](DECISIONS.md)) |
 | `SPECSNAP_CONFIDENCE_SHADOW` | `false` | Ghi đối chiếu Vision. Template OCR `auto` ngoài mẫu kiểm tra luôn bỏ qua Vision. |
 | `SPECSNAP_AUDIT_RATE` | `0.05` | Tỉ lệ lấy mẫu từ ảnh `auto` đủ điều kiện. |
