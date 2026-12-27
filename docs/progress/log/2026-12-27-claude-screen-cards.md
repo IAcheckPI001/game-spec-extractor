@@ -68,3 +68,10 @@
 - OCR chạy song song đối chiếu và điều kiện tự duyệt (cần ADR riêng).
 - Đo trên 160 ảnh mẫu mới bằng thẻ đã học.
 - Xem và xóa thẻ sai qua API quản trị (chưa có).
+
+## Triển khai lên server (2026-12-27)
+
+- Sao lưu DB (`/data/backups/truoc-the-*.db`), gắn tag image cũ `specsnap-specsnap:truoc-the`, giữ bản `compose.yaml.truoc-the`.
+- Mã từ `26ca0a7` lên `402ad98`, build lại, migration 0007 → 0008, healthz đạt, nạp 11 thẻ.
+- Bật `SPECSNAP_CARD_READER` và `SPECSNAP_ALLOW_EXTERNAL_LLM` trong `compose.yaml`; không đọc hay sửa `production.env`.
+- Chưa đọc thử ảnh thật trên server.
