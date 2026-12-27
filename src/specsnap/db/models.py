@@ -90,6 +90,23 @@ class ScreenTemplate(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
 
+class ScreenCard(Base):
+    """Thẻ màn hình học từ xác nhận (ADR-045). `samples` chỉ dùng kiểm hồi quy."""
+
+    __tablename__ = "screen_cards"
+    __table_args__ = (UniqueConstraint("org_id", "slug", name="uq_screen_cards_org_slug"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    slug: Mapped[str] = mapped_column(String(48))
+    text: Mapped[str] = mapped_column(Text)
+    rules: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    samples: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class TemplateVersion(Base):
     __tablename__ = "template_versions"
 

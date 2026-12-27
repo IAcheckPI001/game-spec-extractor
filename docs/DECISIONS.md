@@ -1,6 +1,6 @@
 # Nhật ký quyết định (ADR)
 
-> Cập nhật lần cuối: 2026-12-24 · ADR-042
+> Cập nhật lần cuối: 2026-12-27 · ADR-046
 
 > Append-only: không sửa nội dung ADR đã `Accepted`; muốn thay đổi → tạo ADR mới với `Thay thế: ADR-xxx` và đổi trạng thái ADR cũ thành `Superseded`.
 > Mẫu: [templates/adr.md](templates/adr.md)
@@ -49,8 +49,65 @@
 | ADR-040 | Nhận dạng màn hình khi OCR đọc kém: chữ phụ gần đúng và tiêu đề do Vision đọc | Accepted | 2026-12-14 |
 | ADR-041 | Số do OCR đọc được trả ngay; Vision đối chiếu ghi bổ sung sau khi job đã `completed` | Accepted | 2026-12-24 |
 | ADR-042 | Mức suy luận Vision Anthropic cấu hình được, mặc định `low` | Accepted | 2026-12-24 |
+| ADR-043 | Matcher mơ hồ: dùng template đọc sạch theo chữ nhãn khi không template nào đọc ra số khác | Accepted | 2026-12-26 |
+| ADR-044 | Khử nghiêng trước khi ghép nhãn với số | Accepted | 2026-12-27 |
+| ADR-045 | Đọc ảnh bằng một lượt model kèm thẻ màn hình học từ xác nhận (tắt mặc định) | Accepted | 2026-12-27 |
+| ADR-046 | Báo chụp lại khi ảnh khiến model không đọc được số | Accepted | 2026-12-27 |
+| ADR-047 | Luồng thẻ gửi ảnh cho model không che tem QR; che theo cờ `SPECSNAP_STICKER_MASK` | Accepted | 2026-12-27 |
 
 ---
+
+## ADR-047 — Luồng thẻ gửi ảnh cho model mà không che tem QR
+
+- **Ngày**: 2026-12-27 · **Trạng thái**: Accepted (người dùng quyết định)
+- **Điều chỉnh**: phần gửi ảnh cho model của [ADR-045](#adr-045--đọc-ảnh-bằng-một-lượt-model-kèm-thẻ-màn-hình-học-từ-xác-nhận) và cách thực thi [ADR-005](#adr-005--không-trích-xuất-dữ-liệu-ngoài-màn-hình)
+- **Bối cảnh**: soát 160 ảnh mẫu thấy bộ dò tem chỉ che được 57 ảnh; nhiều tem QR nhìn rõ vẫn đi kèm ảnh.
+- **Quyết định**: luồng thẻ chỉ tô đen tem khi `SPECSNAP_STICKER_MASK=on` (mặc định `off`, [ADR-014](#adr-014--tô-đen-tem-qr-mã--số-máy-trước-ocrvision-sau-cờ-kiểm-thử)). Bật lại khi khách hàng yêu cầu che.
+- **Hệ quả**: mã QR và số máy trên tem được gửi cho Anthropic cùng ảnh. Vẫn chỉ trích `IN`/`OUT` trên màn hình, không đọc hay lưu nội dung tem. Trước khi khách cần che phải cải thiện bộ dò: `on` hiện còn sót nhiều tem.
+
+## ADR-046 — Báo chụp lại khi ảnh khiến model không đọc được số
+
+- **Trạng thái**: Accepted · 2026-12-27
+- **Bối cảnh**: Trong mô phỏng 222 ảnh, cả 5 ca bỏ trống ở màn hình MASTER/PERIOD là ảnh ngang dưới 600 px, nhòe; model từ chối đoán. Người dùng không biết vì sao trống nên không chụp lại.
+- **Quyết định**: Lượt đọc thẻ trả thêm `in_sure`, `out_sure` và `problem` khi có số bị null hoặc không chắc (trường không chắc giữ giá trị, gắn `uncertain_digits`). Extraction có thêm trường `retake` (`required`, `reasons`, `message`), chỉ khác null khi lý do thuộc về ảnh: `blurry`, `too_small`, `glare`, `bad_angle`, `cut_off`, `covered`, `not_meter_screen` (kèm `low_resolution` khi cạnh ngắn < 900 px). `value_not_shown` và `unsure_layout` chỉ ghi vào `reasons`: chụp lại không giúp.
+- **Phương án đã loại**: Từ chối (`rejected`) ảnh nhỏ ngay từ đầu: nhiều ảnh nhỏ vẫn đọc đúng.
+- **Cách dùng** (người dùng chốt 2026-12-27): `retake.required = true` chỉ khi có số bị trống; có đủ số mà không chắc thì `required = false` và chỉ nhắc kiểm.
+- **Số đo** (222 ảnh, một lượt chạy, thẻ học từ chính bộ này nên lạc quan): 154 đúng không cảnh báo, 59 đúng nhưng bị cảnh báo, 4 bỏ trống, 5 sai đều có cảnh báo, 0 sai không cảnh báo; p50 1,43 s, p95 6,2 s (gồm chuẩn bị ảnh cục bộ; đuôi chậm do tìm tem QR trên ảnh 16 MP). Điểm nhòe Laplacian không tách được ảnh đọc sai; cả 9 ảnh sai/trống có cạnh ngắn < 600 px nhưng 149/213 ảnh đúng cũng vậy, nên không chặn đầu vào theo hai chỉ số này.
+- **Hệ quả**: Khoảng 31% ảnh của bộ đo mang cảnh báo, trong đó 4 ảnh (khoảng 2%) bị yêu cầu chụp lại. Số sai mà model tự tin vẫn có thể xảy ra ngoài bộ đo; vẫn cần khách xác nhận. Luồng OCR cũ luôn trả `retake = null`.
+
+## ADR-045 — Đọc ảnh bằng một lượt model kèm thẻ màn hình học từ xác nhận
+
+- **Trạng thái**: Accepted · 2026-12-27 · công tắc `SPECSNAP_CARD_READER` mặc định tắt
+- **Bối cảnh**: Khách phản ánh sai và chậm. Phát lại dữ liệu: OCR đọc được cả hai số ở 82–87% bản ghi nhưng chỉ lấy đúng 57–60%; khoảng 41% ảnh phải chờ Vision. Mô phỏng vòng học trên 222 ảnh đã có đáp án, bắt đầu không có thẻ, `claude-opus-5-6` đúng cả hai 214 ảnh (OCR hiện tại 121), p50 1,28 s, p95 1,62 s, 10 thẻ.
+- **Quyết định**:
+  - Ảnh không kèm `label`, khi công tắc bật và cổng ADR-013 mở: che QR, thu cạnh dài còn 1600 px, gọi `claude-opus-5-6` một lượt kèm mọi thẻ của tổ chức. Đường này chỉ dùng Anthropic, độc lập với `SPECSNAP_VISION_PROVIDER`.
+  - Kết quả luôn `needs_review`. Model lỗi hoặc quá `SPECSNAP_CARD_TIMEOUT_S` thì chạy luồng OCR như cũ.
+  - Đơn vị và cách làm tròn do code suy ra từ số đã xác nhận so với chuỗi model đọc; chưa đủ bằng chứng thì giữ phần lẻ và gắn `rounding_unknown`.
+  - Đọc sai hoặc gặp màn hình mới: viết hoặc sửa thẻ chạy nền sau review. Thẻ chứa số đã xác nhận bị bỏ. Thẻ sửa phải đọc đúng tối đa 3 ảnh đã xác nhận trước đó mới được lưu.
+  - Thẻ riêng theo tổ chức (bảng `screen_cards`); `learning_enabled = false` tắt cả việc học thẻ.
+- **Phương án đã loại**: Chỉ vá tiếp luồng OCR (trần thấp hơn ở màn hình lạ). Haiku/Sonnet (25/37 và 30/37 so với 37/37 trên bộ ảnh khó). Cho tự duyệt từ riêng Vision (trái ràng buộc ở AGENTS.md §5).
+- **Hệ quả**: Ảnh rời máy chủ ở mọi lượt đọc. Khoảng 0,006 USD mỗi ảnh, thêm chi phí viết thẻ. Chưa có OCR đối chiếu nên chưa ảnh nào tự duyệt. Luồng này không chạy OCR nên template OCR không học thêm khi công tắc bật. Việc viết thẻ chạy trong tiến trình API, mất nếu tiến trình dừng giữa chừng. Số đo đến từ khoảng 10 loại màn hình, nhiều ảnh chụp lại cùng máy; chưa đo trên màn hình khách mới.
+
+## ADR-044 — Khử nghiêng trước khi ghép nhãn với số
+
+- **Trạng thái**: Accepted · 2026-12-27
+- **Bối cảnh**: Ảnh chụp nghiêng làm cột số lệch khoảng nửa hàng so với cột nhãn, `row_anchor` ghép nhầm số của hàng bên cạnh (VD số lượt chơi thành OUT, IN = OUT).
+- **Quyết định**: `row_anchor` trượt tọa độ khung chữ theo trung vị độ nghiêng của các dòng dài rồi mới gom hàng. Nghiêng dưới khoảng 1° hoặc dưới 3 dòng dài thì giữ nguyên. Khung trả về vẫn là khung gốc; không OCR lại, không đổi ảnh.
+- **Phương án đã loại**: Xoay hoặc nắn phối cảnh ảnh rồi OCR lại: tốn thêm thời gian, chưa đo.
+- **Hệ quả**: Phát lại DB dev (284 bản ghi): đúng cả hai 164 → 171, trường sai không cờ 3 → 1. DB eval (192): 105 → 109, 4 → 2. Mỗi bộ có một trường OUT xấu đi (`photo_2370`, một template khác được chọn). 160 ảnh mới (chưa có đáp án): 8 ảnh đổi kết quả, 7 ảnh thành đúng theo đánh giá bằng mắt, 1 ảnh được IN nhưng mất OUT. Số ảnh chờ Vision không đổi. Chỉ sửa độ nghiêng chung, chưa sửa méo phối cảnh. `positional` và bộ học chưa dùng.
+
+## ADR-043 — Template theo chữ nhãn gỡ ca matcher mơ hồ
+
+- **Trạng thái**: Accepted · 2026-12-26 · Bổ sung ADR-025
+- **Bối cảnh**: Phát lại 222 ảnh đã review: 17 ảnh có sẵn template trích đúng nhưng rơi về Vision tổng quát, 14 do matcher mơ hồ. `rivals_agree` đòi mọi đối thủ trích sạch, nên một template không đọc được gì cũng phủ quyết cả nhóm.
+- **Quyết định**: Sau `rivals_agree`, thử thêm một luật.
+  1. Chọn đối thủ điểm cao nhất có điểm ≥ ngưỡng nhận, cả IN và OUT dùng `row_anchor`, và trích sạch.
+  2. Template theo chữ nhãn đọc ra số khác ở bất kỳ trường nào (kể cả có cờ) → bỏ.
+  3. Template chỉ theo vị trí không bao giờ được chọn. Trích sạch ra số khác → bỏ.
+  4. Template không đọc được số → không có ý kiến.
+  5. Trường gắn `anchored_rival`, luôn cần người xác nhận.
+- **Phương án đã loại**: Chọn mọi đối thủ trích sạch duy nhất. Đúng thêm 11 ảnh nhưng trường sai không cờ tăng 3 → 11, phần lớn do rule theo vị trí.
+- **Hệ quả**: 222 ảnh: đúng cả hai 113 → 119, trường sai không cờ 3 → 3. DB eval 192 ảnh: 99 → 105, 4 → 4. Không ảnh nào xấu đi. Hai bộ trùng nhau 181 ảnh và luật được rút ra từ bộ đầu, nên cần đo thêm trên ảnh mới. Ảnh đi đường này không còn đề xuất của Vision tổng quát.
 
 ## ADR-042 — Mức suy luận của Vision Anthropic
 

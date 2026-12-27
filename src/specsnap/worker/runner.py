@@ -24,7 +24,9 @@ from specsnap.db.models import (
 )
 from specsnap.db.session import configure_sqlite
 from specsnap.db.usage import VisionUsage
+from specsnap.learning.cards import load_cards
 from specsnap.learning.service import TemplateStoreCache, attach_vision_rows, current_prediction
+from specsnap.pipeline import card_reader
 from specsnap.pipeline.deadline import Deadline, PipelineTimeout
 from specsnap.pipeline.run import run_pipeline
 from specsnap.pipeline.stub import PendingShadow, PipelineOutput
@@ -51,12 +53,15 @@ class Worker:
         session_factory: async_sessionmaker[AsyncSession],
         queue: JobQueue,
         store: ObjectStore,
+        wake: asyncio.Event | None = None,
     ) -> None:
         self.settings = settings
         self._sf = session_factory
         self._queue = queue
         self._store = store
         self._stop = asyncio.Event()
+        # API đặt cờ khi có job mới để không chờ hết chu kỳ poll.
+        self._wake = wake or asyncio.Event()
         self._vision: MeteredVisionReader | None = None
         self._templates = TemplateStoreCache()
         self._followups: set[asyncio.Task[None]] = set()
@@ -92,10 +97,13 @@ class Worker:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
 
     async def run(self) -> None:
         """Vòng lặp một worker; chạy `worker_concurrency` bản song song."""
         while not self._stop.is_set():
+            # Xóa trước khi claim: job đến trong lúc claim vẫn đánh thức lượt chờ kế tiếp.
+            self._wake.clear()
             try:
                 job_id = await self._queue.claim(utcnow())
             except Exception:  # noqa: BLE001 — lỗi DB tạm thời không được làm chết worker
@@ -103,7 +111,7 @@ class Worker:
                 job_id = None
             if job_id is None:
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(self._stop.wait(), timeout=self.settings.worker_poll_s)
+                    await asyncio.wait_for(self._wake.wait(), timeout=self.settings.worker_poll_s)
                 continue
             try:
                 await self.process(job_id)
@@ -177,7 +185,7 @@ class Worker:
                 )
                 .on_conflict_do_nothing(index_elements=["job_id"])
             )
-            key, label = job.original_object_key, job.label
+            key, label, org_id = job.original_object_key, job.label, job.org_id
             org = await session.get(Organization, job.org_id)
             org_settings = org.settings if org is not None else {}
         if key is None:
@@ -191,6 +199,12 @@ class Worker:
         # Luôn nạp kho (có cache): kể cả job có nhãn cũng cần lớp đè seed (ADR-020).
         async with self._sf() as session:
             templates = await self._templates.get(session)
+        cards = None
+        if label is None and (reader := card_reader.build_card_reader(self.settings, org_settings)):
+            async with self._sf() as session:
+                known = await load_cards(session, org_id)
+            usage = VisionUsage(self._usage_engine, job_id, attempt)
+            cards = (reader.with_usage(usage), known)
         try:
             image = await self._store.get(key)
             # Hạn chót chung cho cả thread: hết hạn thì pipeline tự dừng ở ranh giới bước kế
@@ -212,6 +226,7 @@ class Worker:
                         template_info=templates.info,
                         audit_rate=self.settings.audit_rate,
                         defer_rows=True,
+                        cards=cards,
                     )
                 ),
                 timeout=self.settings.job_timeout_s,

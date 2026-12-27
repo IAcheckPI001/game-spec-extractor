@@ -6,7 +6,18 @@ import json
 from datetime import datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    Header,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import case, exists, func, select, text, update
 from sqlalchemy.exc import IntegrityError
@@ -26,6 +37,7 @@ from specsnap.db.models import (
     Review,
     VisionCall,
 )
+from specsnap.learning.cards import write_card
 from specsnap.learning.service import CellError, check_cells, learn_from_review
 
 router = APIRouter(
@@ -230,6 +242,7 @@ async def create_extraction(
             raise
         return await _idempotent(session, existing, fingerprint, response)
 
+    app.state.job_added.set()
     if wait > 0:
         deadline = asyncio.get_running_loop().time() + wait
         while asyncio.get_running_loop().time() < deadline:
@@ -486,6 +499,8 @@ class ReviewBody(BaseModel):
 async def review_extraction(
     job_id: str,
     body: ReviewBody,
+    request: Request,
+    background: BackgroundTasks,
     auth: Auth = Depends(require_scope("reviews:write")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
@@ -545,6 +560,11 @@ async def review_extraction(
     learning = await learn_from_review(session, job, result, values, kind, cells)
     review.learning_outcome = learning["outcome"]
     await session.commit()
+    if learning["outcome"] == "card_queued":
+        state = request.app.state
+        background.add_task(
+            write_card, state.settings, state.session_factory, state.store, job.id, values
+        )
     data = await load_extraction(session, job)
     data["learning"] = learning
     return data

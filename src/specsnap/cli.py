@@ -6,18 +6,22 @@ python -m specsnap.cli consolidate-templates            # chạy thử dọn kho
 python -m specsnap.cli consolidate-templates --apply    # sao lưu DB rồi thực hiện
 python -m specsnap.cli shadow-report                    # bằng chứng chạy bóng (ADR-019)
 python -m specsnap.cli relearn-rounding [--apply]       # học lại cách làm tròn (ADR-020)
+python -m specsnap.cli load-cards cards.json             # nạp thẻ màn hình (ADR-045)
 """
 
 import argparse
 import asyncio
+import json
 import sys
+from pathlib import Path
 
 from sqlalchemy import func, select
 
 from specsnap.api.routes.admin import CreateKeyBody, create_key_record
 from specsnap.core.config import Settings
 from specsnap.core.ids import new_id
-from specsnap.db.models import Organization, WebhookDelivery
+from specsnap.db.base import utcnow
+from specsnap.db.models import Organization, ScreenCard, WebhookDelivery
 from specsnap.db.session import create_engine, create_session_factory
 
 
@@ -169,6 +173,39 @@ async def _webhooks(args: argparse.Namespace) -> None:
         await engine.dispose()
 
 
+async def _load_cards(args: argparse.Namespace) -> None:
+    """Nạp thẻ màn hình (ADR-045) từ file JSON `{slug: {text, rules}}` vào một tổ chức."""
+    cards = json.loads(await asyncio.to_thread(Path(args.file).read_text, encoding="utf-8"))
+    engine = create_engine(Settings())
+    try:
+        async with create_session_factory(engine)() as session:
+            org = await session.scalar(select(Organization).where(Organization.name == args.org))
+            if org is None:
+                sys.exit(f"Không có tổ chức '{args.org}'. Tạo key trước bằng create-key.")
+            added = updated = skipped = 0
+            for slug, card in cards.items():
+                row = await session.scalar(select(ScreenCard).filter_by(org_id=org.id, slug=slug))
+                if row is None:
+                    row = ScreenCard(
+                        id=new_id("card"), org_id=org.id, slug=slug, version=0, samples=[]
+                    )
+                    session.add(row)
+                    added += 1
+                elif args.replace:
+                    updated += 1
+                else:
+                    skipped += 1
+                    continue
+                row.text = card["text"]
+                row.rules = card.get("rules") or {}
+                row.version += 1
+                row.updated_at = utcnow()
+            await session.commit()
+        print(f"Thẻ: thêm {added}, ghi đè {updated}, giữ nguyên {skipped}.")
+    finally:
+        await engine.dispose()
+
+
 def main() -> None:
     # Console Windows mặc định cp1252 không in được tiếng Việt.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
@@ -198,7 +235,14 @@ def main() -> None:
     w = sub.add_parser("webhooks", help="Inspect webhook deliveries")
     w.add_argument("--status", choices=["pending", "delivered", "exhausted"], default="exhausted")
     w.add_argument("--limit", type=int, default=50)
+    cards = sub.add_parser("load-cards", help="Nạp thẻ màn hình từ file JSON (ADR-045)")
+    cards.add_argument("file")
+    cards.add_argument("--org", default="default")
+    cards.add_argument("--replace", action="store_true", help="Ghi đè thẻ trùng tên")
     args = parser.parse_args()
+    if args.command == "load-cards":
+        asyncio.run(_load_cards(args))
+        return
     if args.command == "webhooks":
         asyncio.run(_webhooks(args))
         return

@@ -79,6 +79,13 @@ class Settings(BaseSettings):
             return self.openai_api_key
         return self.anthropic_api_key
 
+    # ADR-045: ảnh không kèm nhãn được model đọc một lượt kèm thẻ màn hình đã học (chỉ Anthropic,
+    # độc lập với `vision_provider`). Cần `allow_external_llm` và `anthropic_api_key`.
+    card_reader: bool = False
+    card_model: str = "claude-opus-5-6"
+    card_timeout_s: float = Field(default=8.0, gt=0)
+    card_write_timeout_s: float = Field(default=60.0, gt=0)
+
     # Mỗi lần gọi (SDK thử lại 1 lần → tối đa ~2×). Các lần đọc chạy song song nên
     # 2 × vision_timeout_s + OCR phải nằm trong job_timeout_s.
     vision_timeout_s: float = 20.0

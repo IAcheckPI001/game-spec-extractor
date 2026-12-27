@@ -69,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.session_factory = sf
         app.state.store = store
         app.state.queue = queue
+        app.state.job_added = asyncio.Event()
         app.state.labels = load_label_specs()
         app.state.rate_limiter = RateLimiter()
 
@@ -89,7 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # Tiến trình trước có thể chết giữa chừng: job `processing` còn lại là mồ côi.
             await queue.requeue_stuck(utcnow(), 0)
             for _ in range(settings.worker_concurrency):
-                worker = Worker(settings, sf, queue, store)
+                worker = Worker(settings, sf, queue, store, app.state.job_added)
                 workers.append(worker)
                 tasks.append(asyncio.create_task(worker.run()))
         if settings.run_janitor:

@@ -1,6 +1,6 @@
 # Kiến trúc hệ thống
 
-> Cập nhật lần cuối: 2026-12-24 · ADR-042 · Trạng thái: **Thiết kế và khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
+> Cập nhật lần cuối: 2026-12-27 · ADR-045 · Trạng thái: **Thiết kế và khung dịch vụ đã triển khai** (API, hàng chờ SQLite, worker, janitor, `/ui`). Hiện trạng pipeline: [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04)
 
 `organizations.settings.learning_enabled` bật học theo tổ chức, mặc định true. Ngưỡng `screen_templates.settings.k/n` dùng chung. API review và đổi ngưỡng dùng `BEGIN IMMEDIATE` trước khi đọc trạng thái để các thao tác kiểm SHA và cập nhật chuỗi diễn ra tuần tự. Worker kiểm lại trạng thái, quy tắc và đợt học khi giữ khóa ghi kết quả. Xem [ADR-036](DECISIONS.md).
 > Liên quan: [API.md](API.md) · [PIPELINE.md](PIPELINE.md) · [LABELS.md](LABELS.md) · [DECISIONS.md](DECISIONS.md)
@@ -162,6 +162,16 @@ Từ [ADR-010](DECISIONS.md), mỗi profile nhãn được nạp thành một **
 | learning_epoch | integer | Tăng khi ngắt chuỗi, đổi ngưỡng hoặc thay quy tắc qua bộ học. |
 | ocr_rule_hash | text, null | SHA-256 của nguồn, phiên bản và quy tắc trường có hiệu lực khi xác nhận. |
 | created_at, updated_at | timestamptz | |
+
+### `screen_cards` ([ADR-045](DECISIONS.md))
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| id, org_id, slug | text | `slug` duy nhất trong tổ chức. |
+| text | text | Mô tả cách nhận màn hình và chỗ đặt IN/OUT; không chứa số. |
+| rules | json | Đơn vị, cách làm tròn suy ra cho từng trường. |
+| samples | json | Tối đa 10 job đã xác nhận, chỉ dùng kiểm hồi quy. |
+| version, created_at, updated_at | | |
 
 ### `template_versions`
 | Cột | Kiểu | Ghi chú |
@@ -338,6 +348,9 @@ Volume chứa `data/specsnap.db` và `data/objects/` phải bền vững (mount 
 | `SPECSNAP_WORKER_CONCURRENCY` | `2` | |
 | `SPECSNAP_JOB_TIMEOUT_S` | `60` | |
 | `SPECSNAP_VISION_EFFORT` | `low` | `output_config.effort` cho model Anthropic; `default` = không gửi ([ADR-042](DECISIONS.md)) |
+| `SPECSNAP_CARD_READER` | `false` | Đọc ảnh không nhãn bằng model kèm thẻ màn hình ([ADR-045](DECISIONS.md)); cần `ALLOW_EXTERNAL_LLM` và `ANTHROPIC_API_KEY` |
+| `SPECSNAP_CARD_MODEL` | `claude-opus-5-6` | |
+| `SPECSNAP_CARD_TIMEOUT_S` / `_CARD_WRITE_TIMEOUT_S` | `8` / `60` | Lượt đọc / lượt viết thẻ |
 | `SPECSNAP_MATCH_SELECT` | `false` | Luồng chỉ-có-ảnh ([ADR-015](DECISIONS.md)) |
 | `SPECSNAP_CONFIDENCE_SHADOW` | `false` | Ghi đối chiếu Vision. Template OCR `auto` ngoài mẫu kiểm tra luôn bỏ qua Vision. |
 | `SPECSNAP_AUDIT_RATE` | `0.05` | Tỉ lệ lấy mẫu từ ảnh `auto` đủ điều kiện. |

@@ -1,6 +1,6 @@
 # Đặc tả API — v1
 
-> Cập nhật lần cuối: 2026-12-24 · ADR-041 · Đã đối chiếu Responses của Swagger với API v1. Hướng dẫn khách hàng: [Gửi ảnh, lấy kết quả và xác nhận IN/OUT](TICH_HOP_API.md). Bản hiện tại có API extraction, labels, quản lý key, cấu hình học và giao diện kiểm thử. Trạng thái pipeline ở [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04).
+> Cập nhật lần cuối: 2026-12-27 · ADR-046 · Đã đối chiếu Responses của Swagger với API v1. Hướng dẫn khách hàng: [Gửi ảnh, lấy kết quả và xác nhận IN/OUT](TICH_HOP_API.md). Bản hiện tại có API extraction, labels, quản lý key, cấu hình học và giao diện kiểm thử. Trạng thái pipeline ở [PIPELINE.md §0](PIPELINE.md#0-hiện-trạng-code-pipeline-v1-2026-12-04).
 > Mọi thay đổi endpoint/schema/mã lỗi phải sửa file này **trong cùng commit** với code.
 > Từ [ADR-010](DECISIONS.md): client chỉ cần gửi **ảnh**; hệ thống tự nhận dạng loại màn hình và học từ xác nhận của người dùng (mục 5.5).
 
@@ -146,6 +146,8 @@ Response: `Extraction` đã cập nhật (`result.source = "human"`, `review.sta
 |---|---|
 | `reinforced` | Chỉ cộng lượt khi đúng cả hai số do quy tắc OCR trích trước review. `reason = duplicate_image` khi SHA-256 đã có trong mẫu, kể cả mẫu không định vị được hoặc của template khác. `not_ocr_prediction` khi thiếu bằng chứng độc lập, kể cả đề xuất Vision. Cả hai trường hợp đều không cộng lượt. |
 | `learning_disabled` | Review đã lưu kết quả cuối của người dùng. Tổ chức tạm dừng học nên lượt này được bỏ qua ở bộ học OCR, Vision, bộ đếm và lịch sử đối chiếu. |
+| `card_queued` | Ảnh đọc bằng thẻ màn hình ([ADR-045](DECISIONS.md)) và chưa có thẻ khớp hoặc đọc sai: thẻ được viết nền sau khi trả lời. Thẻ có thể không được lưu nếu không đạt kiểm tra. |
+| `card_confirmed` | Ảnh đọc theo thẻ đúng cả hai số: cập nhật đơn vị, cách làm tròn và mẫu của thẻ, không gọi model. |
 | `learned` | Số sửa được định vị trên ảnh, hệ thống đã tạo/cập nhật template. `reason` cho biết trường hợp đặc biệt ([ADR-018](DECISIONS.md)): `forked_from_seed:<nhãn>` (job dùng seed: tách template học riêng, seed không đổi), `split_after_conflict:<template_id>` (rule mới mâu thuẫn mẫu cũ của template đã dùng: học template riêng, template cũ giữ nguyên + mẫu `conflict`), `merged_into_similar` (thêm phiên bản cho template học gần giống thay vì tạo mới), `rounding:<trường>=<cách>` (sửa chỉ khác cách làm tròn, VD `11921.95 → 11921`: template học thêm phiên bản, seed ghi lớp đè `settings.overrides`; không tạo template — [ADR-020](DECISIONS.md)) |
 | `linked` | Một template **sẵn có** trích đúng từng số người dùng gửi (màn hình đã biết nhưng không được nhận ra): mẫu được gắn vào template đó (cộng dấu vân tay), job xử lý lại theo template đó; không tạo template mới ([ADR-018](DECISIONS.md)) |
 | `rounding_conflict` | Số sửa chỉ khác **cách làm tròn** nhưng trái cách template đã chốt (YAML / rule học trước) hoặc trượt hồi quy chặt → không sửa rule, mẫu `conflict` ([ADR-020](DECISIONS.md)); `reason = rounding:<trường>` hoặc `rounding_regression` |
@@ -222,6 +224,8 @@ Hai API cấu hình chỉ nhận đúng các trường và kiểu JSON ở §5.8
 python -m specsnap.cli create-key --name template-operator --env live --scopes admin,templates:configure
 ```
 
+> Khi máy chủ bật `SPECSNAP_CARD_READER` ([ADR-045](DECISIONS.md)), ảnh không kèm `label` luôn trả `needs_review`; `confirmation_reason` là `learning` (khớp một thẻ) hoặc `unknown_screen`, `screen.template_id = null`, `confidence = 0`, trường có `reasons` gồm `vision_proposed` và `card_reader`, check `card_reader`. Model lỗi hoặc quá hạn thì dùng luồng cũ và check `card_reader` không đạt.
+
 ## 6. Schema
 
 ### Extraction
@@ -292,6 +296,24 @@ Dùng `screen.confirmation_required` và `decision` để quyết định có c�
 { "check": "row_anchor_out", "passed": true, "detail": "matched 'CASHOUT' (score 0.97)" }
 ```
 Danh sách check: xem [PIPELINE.md — Bước 8](PIPELINE.md#bước-8--kiểm-chứng).
+
+### Trường `retake` ([ADR-046](DECISIONS.md))
+
+`null`, hoặc khi ảnh khiến model không đọc được, hay không chắc, ít nhất một số (chỉ luồng thẻ màn hình). Trường không chắc vẫn có giá trị và mang `uncertain_digits` trong `reasons`.
+
+- `required = true`: có số bị trống, client yêu cầu chụp lại.
+- `required = false`: đủ hai số nhưng chưa chắc, client chỉ nhắc người dùng kiểm số; `message` là câu nhắc kiểm.
+
+
+```json
+"retake": {
+  "required": true,
+  "reasons": ["blurry", "low_resolution"],
+  "message": "Ảnh bị nhòe. Giữ chắc máy và chụp lại."
+}
+```
+
+`reasons[0]` là một trong `blurry`, `too_small`, `glare`, `bad_angle`, `cut_off`, `covered`, `not_meter_screen`; `low_resolution` được thêm khi cạnh ngắn của ảnh dưới 900 px. Trường bị null cũng mang các mã này trong `reasons`, và check `image_problem` không đạt. `value_not_shown`, `unsure_layout` không sinh `retake`: khách nhập tay. Client gửi ảnh mới bằng `POST /v1/extractions`.
 
 ## 7. Webhook
 
@@ -379,6 +401,7 @@ Trang tĩnh nội bộ (`src/specsnap/ui/index.html`, bật/tắt bằng `SPECSN
 | `fields.*.reasons` chứa `weak_row_anchor` | Nhãn dòng bị hỏng đầu. OCR đã tìm lại ô nhờ hậu tố và dòng phía trên. Luôn cần xác nhận. |
 | `checks[pixel_column]`, `fields.*.reasons` có thể chứa `column_position` | Check đạt khi đọc được cả hai ô cột bằng OCR. `column_position` cho biết ô dựa vào vị trí, chưa xác minh đủ tiêu đề và nhãn dòng. Cờ này chặn tự duyệt. |
 | `checks[rivals_agree]`, `fields.*.reasons` chứa `rivals_agree` (ADR-025) | Matcher mơ hồ nhưng mọi template đối thủ trích sạch, cùng IN/OUT. Kết quả dùng template đứng đầu và vẫn cần xác nhận. |
+| `checks[anchored_rival]`, `fields.*.reasons` chứa `anchored_rival` (ADR-043) | Matcher mơ hồ. Một template đọc sạch cả hai số theo chữ nhãn và không template đối thủ nào đọc ra số khác. Luôn cần xác nhận. |
 
 **Điều kiện để thấy luồng thật**: không có `label`, pipeline chỉ chạy thật khi `SPECSNAP_MATCH_SELECT=true` (ADR-015); thiếu cờ này mọi ảnh rơi về pipeline giả (ô IN/OUT trống, người dùng tự nhập). Ảnh lạ chỉ qua Vision LLM khi `SPECSNAP_ALLOW_EXTERNAL_LLM=true` và có `anthropic_api_key` (ADR-013): **ảnh rời khỏi máy chủ**, chỉ bật khi được phép (Q-005). Khuyến nghị tạo key riêng cho UI với `--rate 600`.
 

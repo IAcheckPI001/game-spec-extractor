@@ -1,6 +1,6 @@
 # Trạng thái dự án
 
-> Cập nhật lần cuối: 2026-12-24 bởi claude · Trả kết quả không chờ Vision (ADR-041), cấu hình effort (ADR-042).
+> Cập nhật lần cuối: 2026-12-27 bởi claude · Đọc ảnh bằng model kèm thẻ màn hình (ADR-045), [nhật ký](log/2026-12-27-claude-screen-cards.md).
 > File này **ghi đè** — luôn phản ánh hiện tại. Lịch sử nằm trong [log/](log/).
 
 ## Giai đoạn hiện tại
@@ -31,6 +31,12 @@ Swagger trên máy dev đã mô tả response của 15 thao tác, gồm mã HTTP
 
 Thêm `SPECSNAP_VISION_EFFORT` mặc định `low` (ADR-042): Haiku 5.5 đọc mọi dòng p50 4,9 s → 2,9 s trên 20 ảnh, độ đúng không đổi. 300 test đạt. Chưa đo với Sonnet và lần đọc riêng IN/OUT.
 
+[Luồng model + thẻ màn hình](log/2026-12-27-claude-screen-cards.md) theo ADR-045: đã viết, tắt mặc định, 326 test đạt, không che tem gửi model (ADR-047), có trường `retake` báo chụp lại (ADR-046), chạy thật 8 ảnh đúng cả 8, chưa commit. DB trên máy dev đã lên 0008 với 11 thẻ thử. Máy khác trước khi bật: `alembic upgrade head`, `SPECSNAP_CARD_READER=true`, `SPECSNAP_ALLOW_EXTERNAL_LLM=true`. Còn lại: OCR đối chiếu và tự duyệt, đo trên màn hình khách mới.
+
+[Đánh giá 160 ảnh mẫu mới và khử nghiêng](log/2026-12-27-claude-sample-photo-review.md): đúng cả hai trên DB dev 164 → 171 (ADR-044), 309 test đạt, chưa commit. Còn lại: template vị trí của Master Accounting ra `0` và lấy số tem máy làm IN; 69/160 ảnh vẫn chờ Vision.
+
+[Gỡ ca matcher mơ hồ bằng chữ nhãn](log/2026-12-26-claude-anchored-rival.md) theo ADR-043: phát lại 222 ảnh, đúng cả hai 113 → 119, trường sai không cờ giữ 3. 306 test đạt, chưa commit, chưa chạy trên server thật.
+
 ## Đang làm
 
 | Task | Agent / người | Bắt đầu | Ghi chú |
@@ -38,6 +44,8 @@ Thêm `SPECSNAP_VISION_EFFORT` mặc định `low` (ADR-042): Haiku 5.5 đọc m
 | Hiển thị usage và từng lần gọi Vision trong /ui | codex | 2026-12-07 | API đọc theo quyền sở hữu job, giao diện và kiểm thử. |
 
 ## Tiếp theo (theo thứ tự ưu tiên)
+
+[Khảo sát giải pháp OCR/Vision 26/12](log/2026-12-26-claude-ocr-options-survey.md): 86/118 ảnh sai lần đầu là do chọn nhầm ô dù OCR đã đọc đủ hai số (phần lớn ảnh có trước các bản sửa tháng 12). Trên 39 ảnh `img/`, PP-OCRv6 tiny nhanh hơn khoảng 4,5 lần nhưng đọc đủ hai số 30/39, bản đang dùng 33/39. Kết hợp tiny với PP-OCRv4 đọc lại trên 222 ảnh: đúng 113 → 114–120, ảnh sai không cờ 3 → 6, tổng thời gian OCR giảm 9–25%, nên không áp dụng. Chưa đổi code. Phát lại cho thấy 89/222 ảnh không khớp template nào, chỉ đúng 14. Đã xử lý một phần ở ADR-043. Tiếp theo: giảm lỗi `structure_mismatch` ở nhóm template theo vị trí, và thử PP-OCRv4 qua OpenVINO để tăng tốc.
 
 **Ưu tiên đo trên ảnh chưa từng dùng tạo seed sau khi có template đạt 10/10**. Bổ sung ảnh LoL có nhãn hỏng hoặc nhiều dòng gần giống, ảnh Keno bị cắt, nghiêng, mất hàng hay khác phông và đáp án OUT độc lập cho hai ảnh Slot Audit. Đợt 13 ảnh hiện tại là kiểm thử hồi quy.
 

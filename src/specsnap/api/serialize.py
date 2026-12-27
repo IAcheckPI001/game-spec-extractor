@@ -4,6 +4,18 @@ from datetime import datetime
 from typing import Any
 
 from specsnap.db.models import ExtractionJob, ExtractionResult, Review, UsageEvent, VisionCall
+from specsnap.pipeline.card_reader import PHOTO_PROBLEMS
+
+CHECK_MESSAGE = "Một số chữ số chưa rõ. Kiểm tra lại số trước khi xác nhận."
+RETAKE_MESSAGES = {
+    "blurry": "Ảnh bị nhòe. Giữ chắc máy và chụp lại.",
+    "too_small": "Chữ số quá nhỏ. Chụp gần màn hình hơn và gửi ảnh gốc.",
+    "glare": "Màn hình bị lóa. Đổi góc chụp để tránh ánh đèn.",
+    "bad_angle": "Góc chụp quá nghiêng. Chụp thẳng trước màn hình.",
+    "cut_off": "Ảnh thiếu một phần màn hình. Chụp trọn màn hình.",
+    "covered": "Số bị che. Bỏ vật che và chụp lại.",
+    "not_meter_screen": "Không thấy màn hình số liệu. Mở đúng màn hình rồi chụp lại.",
+}
 
 
 def iso(dt: datetime | None) -> str | None:
@@ -17,6 +29,25 @@ def effective_label(job_label: str | None, profile_source: str | None) -> str | 
     if profile_source and profile_source.startswith("seed:"):
         return profile_source[len("seed:") :]
     return None
+
+
+def serialize_retake(result: ExtractionResult | None) -> dict[str, Any] | None:
+    """Ảnh khiến model đọc thiếu hoặc không chắc (ADR-046).
+
+    `required` chỉ đúng khi có số bị trống: client yêu cầu chụp lại; còn lại chỉ nhắc kiểm số.
+    """
+    check = next(
+        (c for c in (result.checks if result else []) if c.get("check") == "image_problem"), None
+    )
+    if check is None:
+        return None
+    reasons = check["detail"].split(",")
+    if reasons[0] not in PHOTO_PROBLEMS:
+        return None
+    fields = result.fields if result and result.fields else {}
+    if any((fields.get(n) or {}).get("value") is None for n in ("in", "out")):
+        return {"required": True, "reasons": reasons, "message": RETAKE_MESSAGES[reasons[0]]}
+    return {"required": False, "reasons": reasons, "message": CHECK_MESSAGE}
 
 
 def serialize_job(
@@ -49,6 +80,7 @@ def serialize_job(
         "checks": result.checks if result else [],
         "usage": serialize_usage(usage, result),
         "reject_reasons": result.reject_reasons if result else [],
+        "retake": serialize_retake(result),
         "review": {
             "status": "done"
             if review

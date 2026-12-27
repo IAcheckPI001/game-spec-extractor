@@ -2,8 +2,9 @@
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
+from statistics import median
 
 Point = tuple[float, float]
 
@@ -52,6 +53,36 @@ def screen_group_key(texts: Iterable[str]) -> str | None:
     if len(anchors) < 2:
         return None
     return sha256(" ".join(sorted(anchors)).encode("ascii")).hexdigest()
+
+
+MIN_SKEW = 0.02  # khoảng 1°; nhỏ hơn thì giữ nguyên tọa độ
+
+
+def deskew(lines: list[TextLine]) -> list[TextLine]:
+    """Trượt khung chữ theo độ nghiêng chung để nhãn và số cùng hàng có cùng y (ADR-044).
+
+    Độ nghiêng = trung vị cạnh trên của các dòng đủ dài (dòng ngắn đo góc không tin được).
+    Trả cùng thứ tự; dưới 3 dòng dài hoặc nghiêng không đáng kể thì trả nguyên.
+    """
+    slopes = []
+    for line in lines:
+        (x0, y0), (x1, y1) = line.box[0], line.box[1]
+        if x1 - x0 >= 3 * abs(line.box[3][1] - y0):
+            slopes.append((y1 - y0) / (x1 - x0))
+    if len(slopes) < 3 or abs(k := median(slopes)) < MIN_SKEW:
+        return lines
+    return [
+        replace(
+            line,
+            box=(
+                (line.box[0][0], line.box[0][1] - k * line.box[0][0]),
+                (line.box[1][0], line.box[1][1] - k * line.box[1][0]),
+                (line.box[2][0], line.box[2][1] - k * line.box[2][0]),
+                (line.box[3][0], line.box[3][1] - k * line.box[3][0]),
+            ),
+        )
+        for line in lines
+    ]
 
 
 def group_rows(lines: list[TextLine]) -> list[list[TextLine]]:

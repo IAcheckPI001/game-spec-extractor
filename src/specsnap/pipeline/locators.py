@@ -5,11 +5,11 @@ Registry: thêm chiến lược mới bằng `@register("tên")`, KHÔNG viết 
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from typing import Any
 
-from specsnap.pipeline.textlines import TextLine, compact, group_rows
+from specsnap.pipeline.textlines import TextLine, compact, deskew, group_rows
 
 NUMERIC = re.compile(r"[\d$.,OIlSB]*\d[\d.,]*|N/A")
 ANCHOR_MIN = 0.85
@@ -201,6 +201,16 @@ def pixel_column(lines: list[TextLine], spec: dict[str, Any]) -> Located:
 
 @register("row_anchor")
 def row_anchor(lines: list[TextLine], spec: dict[str, Any]) -> Located:
+    """Ghép nhãn–số trên tọa độ đã khử nghiêng; khung trả về là khung gốc trên ảnh."""
+    straight = deskew(lines)
+    original = {s.box: o.box for s, o in zip(straight, lines, strict=True)}
+    found = _row_anchor(straight, spec)
+    if found.line is not None:
+        found.line = replace(found.line, box=original[found.line.box])
+    return found
+
+
+def _row_anchor(lines: list[TextLine], spec: dict[str, Any]) -> Located:
     anchors: list[str] = spec["row_anchor"]
     excludes: list[str] = spec.get("exclude_rows", [])
     scored: list[tuple[float, float, list[TextLine]]] = []

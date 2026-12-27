@@ -1,10 +1,22 @@
 # Changelog
 
-> Cập nhật lần cuối: 2026-12-24 · ADR-042
+> Cập nhật lần cuối: 2026-12-26 · ADR-043
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), phiên bản theo [SemVer](https://semver.org/). Ghi những thay đổi ảnh hưởng tới **hành vi/hợp đồng của dịch vụ** (API, kết quả trích xuất, nhãn). Tiến độ làm việc hằng ngày ghi ở [docs/progress/log/](docs/progress/log/).
 
 ## [Unreleased]
+
+- Kết quả có thêm trường `retake`: báo ảnh nhòe, nhỏ, lóa... khiến không đọc được số để client yêu cầu chụp lại (khi có số trống) hoặc nhắc kiểm số (khi chưa chắc). [ADR-046](docs/DECISIONS.md)
+
+- Nhanh hơn: ảnh gốc 16 MP bớt khoảng 2 s ở bước dò tem (không phóng ảnh quá 4800 px); worker chạy ngay khi có ảnh mới thay vì chờ chu kỳ poll.
+
+- Sửa: tem QR trên ảnh lớn có thể không được che; nay dò thêm theo ô khi dò cả ảnh không thấy.
+
+- Thêm luồng đọc ảnh bằng model kèm thẻ màn hình học từ xác nhận của khách, tắt mặc định (`SPECSNAP_CARD_READER`). Ảnh gửi model không che tem QR trừ khi `SPECSNAP_STICKER_MASK=on` ([ADR-047](docs/DECISIONS.md)). Kết quả luôn cần xác nhận. Cần `alembic upgrade head`. Chuyển thẻ sang máy khác bằng `specsnap.cli load-cards <file.json>`. [ADR-045](docs/DECISIONS.md)
+
+- Ảnh chụp nghiêng: nhãn và số được ghép đúng hàng hơn, không tốn thêm lượt OCR. [ADR-044](docs/DECISIONS.md)
+
+- Khi nhiều template cùng giống màn hình, dùng template đọc sạch theo chữ nhãn nếu không template nào đọc ra số khác, thay vì chuyển sang Vision tổng quát. Kết quả gắn `anchored_rival` và vẫn cần xác nhận. [ADR-043](docs/DECISIONS.md)
 
 - Cấu hình mới `SPECSNAP_VISION_EFFORT`, mặc định `low` (trước đây không gửi, model tự chọn mức mặc định). Model không nhận `effort` phải đặt `default`. [ADR-042](docs/DECISIONS.md)
 

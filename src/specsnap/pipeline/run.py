@@ -21,6 +21,7 @@ from typing import Any
 import yaml
 
 from specsnap.pipeline import ocr, pixel_column, screen, stickers, stub
+from specsnap.pipeline.card_reader import Card, CardReader, card_output
 from specsnap.pipeline.deadline import Deadline, check
 from specsnap.pipeline.fingerprint import Fingerprint, compute
 from specsnap.pipeline.generic_vision import GENERIC_VISION_PROFILE
@@ -560,6 +561,45 @@ def rivals_agree(
     return first if len(seen) == 1 else None
 
 
+def _text_anchored(profile: dict[str, Any]) -> bool:
+    """Cả IN và OUT được định vị bằng chữ nhãn trên dòng, không chỉ bằng vị trí."""
+    return all(profile["fields"][k].get("locator") == "row_anchor" for k in ("in", "out"))
+
+
+def anchored_rival(
+    lines: list[TextLine],
+    rivals: Sequence[str],
+    by_key: Mapping[str, LearnedTemplate],
+    scores: Mapping[str, float],
+) -> tuple[dict[str, Any], str] | None:
+    """ADR-043: matcher mơ hồ, chọn đối thủ đọc sạch bằng chữ nhãn khi không ai nói ngược lại.
+
+    Đối thủ không đọc được số thì không có ý kiến, thay vì phủ quyết như `rivals_agree`. Rule chỉ
+    theo vị trí không đủ bằng chứng để được chọn (bố cục gần giống vẫn cho ra số trông sạch) và chỉ
+    được phủ quyết khi trích sạch. Rule theo nhãn phủ quyết bằng mọi số nó đọc được, kể cả có cờ.
+    """
+    chosen: tuple[dict[str, Any], str] | None = None
+    picked: dict[str, Any] = {}
+    readings: list[dict[str, Any]] = []
+    for k in sorted(rivals, key=lambda k: -scores[k]):
+        lt = by_key.get(k)
+        profile, source = (lt.profile(), lt.key) if lt else (load_profile(k), f"seed:{k}")
+        if profile is None or not supported(profile):
+            continue
+        fields = extract_fields(lines, profile)
+        clean, anchored = clean_extraction(fields), _text_anchored(profile)
+        if not (clean or anchored):
+            continue
+        reading = {n: f["value"] for n, f in fields.items() if f["value"] is not None}
+        readings.append(reading)
+        if chosen is None and clean and anchored and scores[k] >= DEFAULT_ACCEPT:
+            chosen, picked = (profile, source), reading
+    if chosen is None:
+        return None
+    agreed = all(_same_quantity(v, picked[n]) for r in readings for n, v in r.items())
+    return chosen if agreed else None
+
+
 TITLE_FLOOR = 0.5  # điểm matcher tối thiểu để tiêu đề cứu được (khác loại thường ≤ 0.65)
 TITLE_RESCUE = 1  # replay tắt bằng --set run.TITLE_RESCUE=0
 # ADR-040: ký tự OCR hay nhầm khi so chữ phụ (LE1SURE → LEISURE, TIOKET ≈ TICKET).
@@ -753,6 +793,16 @@ def select_profile(
                 "detail": f"{len(rivals)} templates trích cùng IN/OUT: {', '.join(rivals)}",
             }
             return profile, ["screen_auto_matched", "rivals_agree"], [check, evidence], key
+        single = anchored_rival(lines, rivals, by_key, res.scores)
+        if single is not None:
+            profile, key = single
+            evidence = {
+                "check": "anchored_rival",
+                "passed": True,
+                "detail": f"{key} đọc sạch theo chữ nhãn; không template nào trong "
+                f"{len(rivals)} ứng viên đọc ra số khác",
+            }
+            return profile, ["screen_auto_matched", "anchored_rival"], [check, evidence], key
     if res.reason == "ambiguous" and template_info:
         rivals = [k for k, s in res.scores.items() if res.score - s < DEFAULT_MARGIN]
         if all(res.scores[k] >= DEFAULT_ACCEPT for k in rivals):
@@ -869,8 +919,11 @@ def run_pipeline(
     template_info: Mapping[str, TemplateInfo] | None = None,
     audit_rate: float = 0.0,
     defer_rows: bool = False,
+    cards: "tuple[CardReader, Sequence[Card]] | None" = None,
 ) -> PipelineOutput:
-    """`vision`: reader đã qua cổng allow_external_llm (do worker quyết định); None = không gọi.
+    """`cards`: (ADR-045) ảnh không kèm nhãn đọc bằng model + thẻ màn hình; lỗi → luồng OCR.
+
+    `vision`: reader đã qua cổng allow_external_llm (do worker quyết định); None = không gọi.
 
     ADR-035 (template OCR): `learning`/`relearning` → thêm Vision đọc mọi dòng, `needs_review`;
     `auto` → chỉ OCR, đạt kiểm tra tối thiểu thì `accepted`; `audit_rate` = tỉ lệ ảnh lẽ ra
@@ -903,6 +956,34 @@ def run_pipeline(
             timings_ms={"total": round((time.perf_counter() - t0) * 1000)},
         )
     profile = load_profile(label_hint) if label_hint else None
+    card_failed: str | None = None
+    if profile is None and cards is not None:
+        check(deadline, "card_read")
+        try:
+            out = card_output(image, *cards)
+        except Exception as exc:  # noqa: BLE001 — model lỗi/quá hạn thì vẫn còn luồng OCR
+            card_failed = type(exc).__name__
+            log.warning("card reader lỗi: %r", exc)
+        else:
+            out.timings_ms = {"total": round((time.perf_counter() - t0) * 1000)}
+            return _with_quality(out, quality)
+    if card_failed is not None:
+        out = run_pipeline(
+            image,
+            label_hint,
+            vision=vision,
+            sticker_mask=sticker_mask,
+            match_select=match_select,
+            learned=learned,
+            seed_extra=seed_extra,
+            deadline=deadline,
+            shadow=shadow,
+            template_info=template_info,
+            audit_rate=audit_rate,
+            defer_rows=defer_rows,
+        )
+        out.checks.append({"check": "card_reader", "passed": False, "detail": card_failed})
+        return out
     selecting = profile is None and match_select
     if not ocr.available() or (profile is None and not selecting):
         return _with_quality(stub.run_pipeline(image, label_hint), quality)

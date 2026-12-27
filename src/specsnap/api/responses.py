@@ -81,6 +81,12 @@ class JobError(BaseModel):
     message: str
 
 
+class Retake(BaseModel):
+    required: bool
+    reasons: list[str]
+    message: str
+
+
 class Extraction(ExtractionReceipt):
     decision: Literal["accepted", "needs_review", "rejected"] | None
     revision: int
@@ -93,6 +99,12 @@ class Extraction(ExtractionReceipt):
     checks: list[Check]
     usage: Usage | None
     reject_reasons: list[str]
+    retake: Retake | None = Field(
+        description=(
+            "Có giá trị khi ảnh khiến model đọc thiếu hoặc không chắc. "
+            "required = true: chụp lại; false: nhắc người dùng kiểm số."
+        )
+    )
     review: Review
     error: JobError | None
     completed_at: datetime | None
@@ -282,6 +294,7 @@ def extraction_examples(paths: dict[str, Any]) -> None:
         "checks": [],
         "usage": None,
         "reject_reasons": [],
+        "retake": None,
         "review": {"status": "pending", "values": None, "reviewer": None, "reviewed_at": None},
         "error": None,
         "created_at": created,

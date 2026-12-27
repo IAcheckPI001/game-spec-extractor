@@ -24,6 +24,7 @@ from specsnap.db.models import (
     TemplateSample,
     TemplateVersion,
 )
+from specsnap.learning.cards import review_card
 from specsnap.learning.derive import derive_field, pair_location, spec_reproduces
 from specsnap.learning.disambiguate import prior_examples, resolve_locations
 from specsnap.learning.localize import Localized, localize, pair_up
@@ -619,6 +620,10 @@ async def learn_from_review(
         # A later review may replace an earlier human result used by prior_examples.
         result.screen_group_key = None
         return _outcome("learning_disabled")
+    if (result.profile_source or "").startswith("card:"):
+        # ADR-045: thẻ màn hình học riêng, không qua rule OCR.
+        result.screen_group_key = None
+        return _outcome(await review_card(session, job, result, values))
     result.screen_group_key = screen_group_key(line["text"] for line in result.text_lines or [])
     out = await _learn_ocr(session, job, result, values, kind, cells)
     if out.get("reason") in ("duplicate_image", "stale_prediction"):
