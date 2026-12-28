@@ -905,6 +905,15 @@ def _with_quality(out: PipelineOutput, quality: screen.Quality) -> PipelineOutpu
     return out
 
 
+def _hold_for_review(out: PipelineOutput) -> None:
+    out.decision = "needs_review"
+    out.confirmation_required = True
+    out.confirmation_reason = "low_confidence"
+    out.final = None
+    for fld in out.fields.values():
+        fld["status"] = "needs_review"
+
+
 def run_pipeline(
     image: bytes,
     label_hint: str | None,
@@ -983,6 +992,8 @@ def run_pipeline(
             defer_rows=defer_rows,
         )
         out.checks.append({"check": "card_reader", "passed": False, "detail": card_failed})
+        if out.decision == "accepted":  # ADR-048: luồng thẻ đang bật thì không tự duyệt
+            _hold_for_review(out)
         return out
     selecting = profile is None and match_select
     if not ocr.available() or (profile is None and not selecting):

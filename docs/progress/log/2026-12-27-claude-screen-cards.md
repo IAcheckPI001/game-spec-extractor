@@ -75,3 +75,7 @@
 - Mã từ `26ca0a7` lên `402ad98`, build lại, migration 0007 → 0008, healthz đạt, nạp 11 thẻ.
 - Bật `SPECSNAP_CARD_READER` và `SPECSNAP_ALLOW_EXTERNAL_LLM` trong `compose.yaml`; không đọc hay sửa `production.env`.
 - Đọc thử 1 ảnh demo trong container bằng bộ đọc thẻ của app: đúng IN/OUT, đúng thẻ, 1,21 s. Chưa thử đường API/worker trên server.
+
+## Bỏ tự duyệt ở luồng thẻ (2026-12-28)
+
+- ADR-048: đường dự phòng OCR của luồng thẻ không còn trả `accepted`; thêm mục cho GoScan trong `TICH_HOP_API.md`.

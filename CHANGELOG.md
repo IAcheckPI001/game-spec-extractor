@@ -6,6 +6,7 @@
 
 ## [Unreleased]
 
+- Luồng thẻ đang bật thì ảnh không kèm nhãn không còn tự `accepted`, kể cả ở đường dự phòng OCR. [ADR-048](docs/DECISIONS.md)
 - Kết quả có thêm trường `retake`: báo ảnh nhòe, nhỏ, lóa... khiến không đọc được số để client yêu cầu chụp lại (khi có số trống) hoặc nhắc kiểm số (khi chưa chắc). [ADR-046](docs/DECISIONS.md)
 
 - Nhanh hơn: ảnh gốc 16 MP bớt khoảng 2 s ở bước dò tem (không phóng ảnh quá 4800 px); worker chạy ngay khi có ảnh mới thay vì chờ chu kỳ poll.

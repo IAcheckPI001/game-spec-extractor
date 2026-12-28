@@ -1,6 +1,6 @@
 # Nhật ký quyết định (ADR)
 
-> Cập nhật lần cuối: 2026-12-27 · ADR-046
+> Cập nhật lần cuối: 2026-12-28 · ADR-048
 
 > Append-only: không sửa nội dung ADR đã `Accepted`; muốn thay đổi → tạo ADR mới với `Thay thế: ADR-xxx` và đổi trạng thái ADR cũ thành `Superseded`.
 > Mẫu: [templates/adr.md](templates/adr.md)
@@ -54,8 +54,16 @@
 | ADR-045 | Đọc ảnh bằng một lượt model kèm thẻ màn hình học từ xác nhận (tắt mặc định) | Accepted | 2026-12-27 |
 | ADR-046 | Báo chụp lại khi ảnh khiến model không đọc được số | Accepted | 2026-12-27 |
 | ADR-047 | Luồng thẻ gửi ảnh cho model không che tem QR; che theo cờ `SPECSNAP_STICKER_MASK` | Accepted | 2026-12-27 |
+| ADR-048 | Luồng thẻ đang bật thì ảnh không nhãn không bao giờ tự duyệt | Accepted | 2026-12-28 |
 
 ---
+
+## ADR-048 — Luồng thẻ đang bật thì ảnh không nhãn không bao giờ tự duyệt
+
+- **Trạng thái**: Accepted (2026-12-28)
+- **Bối cảnh**: với luồng thẻ ([ADR-045](#adr-045--đọc-ảnh-bằng-một-lượt-model-kèm-thẻ-màn-hình-học-từ-xác-nhận)), bước đếm xác nhận để lên `auto` không còn ý nghĩa với người dùng. Chỉ còn đường dự phòng (model lỗi hoặc quá hạn) có thể trả `accepted` qua template `auto`.
+- **Quyết định**: khi luồng thẻ đang bật và ảnh không kèm `label`, kết quả không bao giờ là `accepted`, kể cả ở đường dự phòng OCR. Ảnh có `label` giữ cách cũ. Client tự quyết có bắt người dùng xác nhận hay không.
+- **Hệ quả**: client chỉ còn một kiểu xử lý. Ảnh dự phòng mà template `auto` đọc được cũng chờ xác nhận. Không xoá code `auto`.
 
 ## ADR-047 — Luồng thẻ gửi ảnh cho model mà không che tem QR
 

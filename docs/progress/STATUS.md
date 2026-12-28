@@ -31,7 +31,7 @@ Swagger trên máy dev đã mô tả response của 15 thao tác, gồm mã HTTP
 
 Thêm `SPECSNAP_VISION_EFFORT` mặc định `low` (ADR-042): Haiku 5.5 đọc mọi dòng p50 4,9 s → 2,9 s trên 20 ảnh, độ đúng không đổi. 300 test đạt. Chưa đo với Sonnet và lần đọc riêng IN/OUT.
 
-[Luồng model + thẻ màn hình](log/2026-12-27-claude-screen-cards.md) theo ADR-045: đã viết, tắt mặc định, 326 test đạt, không che tem gửi model (ADR-047), có trường `retake` báo chụp lại (ADR-046), chạy thật 8 ảnh đúng cả 8, đã commit và đẩy nhánh deploy và triển khai lên server ngày 2026-12-27 (luồng thẻ bật, 11 thẻ đã nạp, đọc thử 1 ảnh demo trên server đúng, 1,2 s). DB trên máy dev đã lên 0008 với 11 thẻ thử. Máy khác trước khi bật: `alembic upgrade head`, `SPECSNAP_CARD_READER=true`, `SPECSNAP_ALLOW_EXTERNAL_LLM=true`. Còn lại: OCR đối chiếu và tự duyệt, đo trên màn hình khách mới.
+[Luồng model + thẻ màn hình](log/2026-12-27-claude-screen-cards.md) theo ADR-045: đã viết, tắt mặc định, 326 test đạt, không che tem gửi model (ADR-047), có trường `retake` báo chụp lại (ADR-046), chạy thật 8 ảnh đúng cả 8, đã commit và đẩy nhánh deploy và triển khai lên server ngày 2026-12-27 (luồng thẻ bật, 11 thẻ đã nạp, đọc thử 1 ảnh demo trên server đúng, 1,2 s; từ 2026-12-28 ảnh không nhãn không tự duyệt, ADR-048). DB trên máy dev đã lên 0008 với 11 thẻ thử. Máy khác trước khi bật: `alembic upgrade head`, `SPECSNAP_CARD_READER=true`, `SPECSNAP_ALLOW_EXTERNAL_LLM=true`. Còn lại: OCR đối chiếu và tự duyệt, đo trên màn hình khách mới.
 
 [Đánh giá 160 ảnh mẫu mới và khử nghiêng](log/2026-12-27-claude-sample-photo-review.md): đúng cả hai trên DB dev 164 → 171 (ADR-044), 309 test đạt, chưa commit. Còn lại: template vị trí của Master Accounting ra `0` và lấy số tem máy làm IN; 69/160 ảnh vẫn chờ Vision.
 

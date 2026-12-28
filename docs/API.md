@@ -297,6 +297,8 @@ Dùng `screen.confirmation_required` và `decision` để quyết định có c�
 ```
 Danh sách check: xem [PIPELINE.md — Bước 8](PIPELINE.md#bước-8--kiểm-chứng).
 
+Khi luồng thẻ đang bật, ảnh không kèm `label` không bao giờ trả `accepted`, kể cả khi model lỗi và hệ thống rơi về OCR ([ADR-048](DECISIONS.md)).
+
 ### Trường `retake` ([ADR-046](DECISIONS.md))
 
 `null`, hoặc khi ảnh khiến model không đọc được, hay không chắc, ít nhất một số (chỉ luồng thẻ màn hình). Trường không chắc vẫn có giá trị và mang `uncertain_digits` trong `reasons`.

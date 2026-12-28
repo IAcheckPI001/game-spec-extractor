@@ -9,7 +9,9 @@ from sqlalchemy import select
 from specsnap.db.models import ScreenCard
 from specsnap.learning import cards
 from specsnap.pipeline import card_reader
+from specsnap.pipeline import run as run_module
 from specsnap.pipeline.card_reader import Card, CardReading, card_fields
+from specsnap.pipeline.stub import PipelineOutput
 from tests.conftest import PNG, Env, MakeEnv
 from tests.test_learning_api import review
 
@@ -154,6 +156,23 @@ async def test_reader_failure_falls_back(
     assert job["status"] == "completed"
     checks = {c["check"]: c for c in job["checks"]}
     assert checks["card_reader"]["passed"] is False
+
+
+def test_fallback_never_auto_accepts(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = run_module.run_pipeline
+    accepted = PipelineOutput(
+        decision="accepted",
+        fields={k: {"value": 1, "status": "accepted"} for k in ("in", "out")},
+        confirmation_required=False,
+        confirmation_reason=None,
+        final={"in": 1, "out": 1, "source": "auto"},
+    )
+    monkeypatch.setattr(run_module, "run_pipeline", lambda *a, **k: accepted)
+    reader = FakeReader()
+    reader.fail = True
+    out = real(PNG, None, cards=(reader, []))  # type: ignore[arg-type]
+    assert (out.decision, out.confirmation_required, out.final) == ("needs_review", True, None)
+    assert {f["status"] for f in out.fields.values()} == {"needs_review"}
 
 
 def test_gate_is_off_by_default(env: Env) -> None:

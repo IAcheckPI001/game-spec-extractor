@@ -1,6 +1,6 @@
 # SpecSnap API v1 · Hướng dẫn tích hợp cho backend
 
-Cập nhật lần cuối ngày 24/12/2026.
+Cập nhật lần cuối ngày 28/12/2026.
 
 Một ảnh tương ứng với một công việc xử lý (`job`). Backend gửi ảnh để nhận `id`, dùng `id` để lấy hai số máy đọc, rồi gửi xác nhận hoặc số người dùng đã sửa. Giá trị để ghi vào hệ thống nghiệp vụ sau khi duyệt là **`result.in` và `result.out`**.
 
@@ -102,6 +102,19 @@ Phản hồi **HTTP 200**, các trường chính sau khi worker xử lý xong:
 Ảnh gốc có thể lấy bằng `GET /v1/extractions/{id}/artifacts/original` với cùng header. API trả nội dung ảnh trực tiếp. `410 artifact_expired` nghĩa là ảnh đã hết thời hạn lưu.
 
 Hai số và quyết định đã đầy đủ ngay khi `completed`. Lượt đối chiếu nội bộ có thể còn chạy: `usage.usage_status = "partial"` với token `null` là bình thường (kể cả trong webhook). Cần số token thì GET lại job sau khoảng một phút.
+
+## Luồng thẻ màn hình: ảnh không kèm `label`
+
+Khi máy chủ bật luồng thẻ, ảnh **không gửi `label`** được model đọc kèm thẻ của từng loại màn hình. GoScan chỉ cần: gửi ảnh, hiển thị hai số, để người dùng xác nhận hoặc sửa. Không cần nút chọn loại máy, chế độ auto hay tiến độ học.
+
+- Đọc số ở `fields.in.value`, `fields.out.value`. `result` là `null` cho tới khi có review.
+- `decision` là `needs_review`, `screen.confirmation_required = true`. Hệ thống không tự duyệt ([ADR-048](DECISIONS.md)). Ảnh hỏng vẫn trả `rejected` như bảng ở mục 2.
+- Người dùng xác nhận hay không là do GoScan quyết. **Nên bắt buộc** khi `screen.confirmation_reason = "unknown_screen"` (màn hình chưa có thẻ, đơn vị có thể sai), khi `retake` khác `null`, hoặc khi một số là `null`.
+- Thẻ chỉ được tạo và cập nhật từ review, nên vẫn gửi review mỗi khi người dùng xác nhận hoặc sửa.
+- Trường `retake`: `required = true` (có số trống) thì hiện `message` và yêu cầu chụp lại bằng một `POST /v1/extractions` mới; `required = false` thì hiện `message`, nhắc kiểm số. Xem [API.md](API.md#trường-retake-adr-046).
+- Kết quả thường có sau 1–2 giây: hỏi lại GET mỗi 0,5 giây hoặc dùng webhook.
+
+Mục [Cấu hình học](#cấu-hình-học-cho-quản-trị-viên) bên dưới chỉ áp dụng cho luồng OCR cũ (ảnh có `label`, hoặc máy chủ tắt luồng thẻ).
 
 ## 3. Xác nhận hoặc sửa IN/OUT
 
